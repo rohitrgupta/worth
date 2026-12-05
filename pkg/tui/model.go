@@ -109,6 +109,7 @@ type Model struct {
 	historyID         int64
 	purchaseHoldingID int64
 	salesMode         bool
+	tradeHoldingID    int64
 }
 
 func New(ctx context.Context, store *storage.Store, path string) *Model {
@@ -207,6 +208,31 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirm = nil
 				m.renderContent()
 			}
+			return m, nil
+		}
+		if m.tradeHoldingID != 0 {
+			switch msg.String() {
+			case "q":
+				return m, tea.Quit
+			case "esc", "t":
+				m.tradeHoldingID = 0
+				m.view.GotoTop()
+			case "p":
+				m.purchaseHoldingID = m.tradeHoldingID
+				m.tradeHoldingID = 0
+				m.salesMode = false
+				m.cursor = 0
+				m.view.GotoTop()
+			case "up", "k":
+				m.view.ScrollUp(1)
+			case "down", "j":
+				m.view.ScrollDown(1)
+			case "pgdown", "pgup", "home", "end":
+				var cmd tea.Cmd
+				m.view, cmd = m.view.Update(msg)
+				return m, cmd
+			}
+			m.renderContent()
 			return m, nil
 		}
 		switch msg.String() {
@@ -346,6 +372,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.purchaseHoldingID != 0 {
 				m.salesMode = !m.salesMode
 				m.cursor = 0
+				m.view.GotoTop()
+			}
+		case "t":
+			if h := m.currentHolding(); h != nil && h.Kind.Investment() {
+				m.tradeHoldingID = h.ID
+				m.historyID = 0
+				m.sidebar = false
 				m.view.GotoTop()
 			}
 		case "c":
@@ -489,6 +522,8 @@ func (m *Model) renderContent() {
 		content = bad.Render("Delete "+m.confirm.name+"?") + "\n\nPress y to delete, n / Esc to cancel.\nAccounts with holdings cannot be deleted.\nHolding deletion also deletes its valuation history."
 	case m.purchaseHoldingID != 0:
 		content = m.purchasesView()
+	case m.tradeHoldingID != 0:
+		content = m.tradesView()
 	case m.historyID != 0:
 		var b strings.Builder
 		b.WriteString(accent.Render("VALUATION HISTORY (latest 100)") + "\n\n")
@@ -601,7 +636,7 @@ func (m *Model) holdingsView() string {
 	var b strings.Builder
 	keys := "   n new | e edit | d delete | h history | p buys | s sell"
 	if pageKinds[m.page].Investment() {
-		keys += " | i import trades"
+		keys += " | t trades | i import trades"
 	}
 	if m.page == pageLand {
 		keys += " | c calculate price"

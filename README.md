@@ -59,6 +59,7 @@ and account details in **Accounts**.
 | `p` | Open purchases for selected stock, mutual fund, gold, silver or debt ETF |
 | `s` | Record a sale for the selected investment |
 | `v` | Toggle purchases / sales inside the trade ledger |
+| `t` | Show the selected investment's combined, read-only trade history |
 | `i` | In Accounts: import trade TXT into the selected account; on Indian stocks, Mutual funds, Gold ETFs, Silver ETFs or Debt: import trade TXT of that kind; in Price updates: import prices |
 | `r` | Reload local data (does not fetch online prices) |
 | `Esc` | Cancel editor / confirmation, or leave history |
@@ -166,6 +167,11 @@ Every change recalculates the complete dated ledger in one transaction.
 Overselling, selling before sufficient purchases, or editing/deleting a buy
 so that an existing sale becomes invalid is rejected without changing data.
 
+Press **`t`** on a selected investment to view its **trade history**: every buy
+and sale in FIFO order (same-day buys before sales), with amount, units held
+after each trade, and the realized FIFO gain/loss of each sale. The view is
+read-only; press `p` to switch to the editable ledger or `Esc` to return.
+
 Sales consume the oldest available purchase lots first, ordered by purchase
 date and record ID. On the same date, all buys precede all sales, and sale IDs
 break ties. Remaining units and invested cost decrease accordingly. Realized
@@ -246,11 +252,20 @@ Import NSE EQ or MF tradebooks containing buys and sells:
 
 ```sh
 ./worth -db ./portfolio.db import-tradebook -account 1 tradebook-EQ.csv
-./worth -db ./portfolio.db import-tradebook -account 1 -mf-map funds.csv tradebook-MF.csv
+./worth -db ./portfolio.db import NAVAll.txt
+./worth -db ./portfolio.db import-tradebook -account 1 tradebook-MF.csv
 ```
 
-For MF, create a mapping CSV using the fund's tradebook ISIN and the exact AMFI
-scheme code used for its NAV and holding, for example:
+Loading AMFI NAVAll.txt (including via refresh or the TUI) saves its ISIN-to-AMFI
+scheme mappings for MF tradebooks. Both growth/payout and reinvestment ISINs
+are recorded, including for schemes whose NAV is unavailable. Reimport NAVAll
+to populate mappings for an existing database; older price imports did not
+store ISINs. Mappings are retained across imports, and an ISIN with multiple
+scheme codes is considered ambiguous rather than chosen automatically.
+
+For missing or ambiguous ISINs, optionally supply `-mf-map funds.csv` with the
+exact AMFI scheme code used for the holding. Explicit entries override saved
+mappings; other ISINs continue to use saved mappings:
 
 ```csv
 isin,amfi
