@@ -12,6 +12,7 @@ import (
 	"worth/pkg/market"
 	"worth/pkg/portfolio"
 	"worth/pkg/storage"
+	"worth/pkg/trades"
 	"worth/pkg/tui"
 )
 
@@ -35,6 +36,7 @@ Usage:
   worth [-db path] project [-years 10]      Return-based forecast
   worth [-db path] import file.csv[.zip]    Import NSE/BSE/AMFI prices
   worth [-db path] import-trades -account ID [-kind stock] trades.txt
+  worth [-db path] import-tradebook -account ID [-mf-map mapping.csv] tradebook.csv
   worth [-db path] refresh -source amfi
   worth [-db path] refresh -source nse -date YYYY-MM-DD
 
@@ -72,6 +74,41 @@ Global -db must precede the command. No sample data is created.`)
 	}
 	fmt.Fprintln(out, "Database:", *dbPath)
 	switch rest[0] {
+	case "import-tradebook":
+		f := flag.NewFlagSet("import-tradebook", flag.ContinueOnError)
+		f.SetOutput(errOut)
+		account := f.Int64("account", 0, "destination account ID (required)")
+		mappingPath := f.String("mf-map", "", "CSV mapping MF ISINs to AMFI scheme codes")
+		if err := f.Parse(rest[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if *account <= 0 || f.NArg() != 1 {
+			return errors.New("usage: worth [-db path] import-tradebook -account ID [-mf-map mapping.csv] tradebook.csv")
+		}
+		var mapping map[string]string
+		if *mappingPath != "" {
+			data, err := market.ReadFile(*mappingPath)
+			if err != nil {
+				return fmt.Errorf("read MF mapping: %w", err)
+			}
+			mapping, err = trades.ParseFundMapping(data)
+			if err != nil {
+				return fmt.Errorf("parse MF mapping: %w", err)
+			}
+		}
+		data, err := market.ReadFile(f.Arg(0))
+		if err != nil {
+			return err
+		}
+		text, err := store.ImportTradebook(ctx, *account, data, mapping)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, text)
+		return nil
 	case "import-trades":
 		f := flag.NewFlagSet("import-trades", flag.ContinueOnError)
 		f.SetOutput(errOut)

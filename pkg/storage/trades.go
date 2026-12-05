@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -40,56 +39,17 @@ func (s *Store) ImportTrades(ctx context.Context, accountID int64, kind portfoli
 		symbol := portfolio.PriceSymbol(kind, lot.Symbol)
 		id, ok := holdings[symbol]
 		if !ok {
-			rows, err := tx.QueryContext(ctx, `SELECT id,kind,symbol FROM holdings WHERE account_id=?`, accountID)
+			var newHolding bool
+			id, newHolding, err = tradeHolding(ctx, tx, accountID, kind, symbol, lot.Symbol)
 			if err != nil {
 				return "", err
 			}
-			for rows.Next() {
-				var candidate int64
-				var candidateKind portfolio.Kind
-				var candidateSymbol string
-				if err := rows.Scan(&candidate, &candidateKind, &candidateSymbol); err != nil {
-					rows.Close()
-					return "", err
-				}
-				if candidateKind.Investment() && candidateKind.PriceKind() == kind.PriceKind() && portfolio.PriceSymbol(candidateKind, candidateSymbol) == symbol {
-					if id != 0 {
-						rows.Close()
-						return "", fmt.Errorf("multiple holdings match %s in account %d; resolve duplicates before importing", symbol, accountID)
-					}
-					id = candidate
-				}
-			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return "", err
-			}
-			if id == 0 {
-				var value float64
-				var date, source string
-				err := tx.QueryRowContext(ctx, `SELECT price,date,source FROM prices WHERE kind=? AND symbol=? ORDER BY date DESC LIMIT 1`, kind.PriceKind(), symbol).Scan(&value, &date, &source)
-				if errors.Is(err, sql.ErrNoRows) {
-					return "", fmt.Errorf("no cached market price for %s; import bhavcopy/NAV prices first or create the holding manually", symbol)
-				}
-				if err != nil {
-					return "", err
-				}
-				res, err := tx.ExecContext(ctx, `INSERT INTO holdings(account_id,name,kind,symbol,units,price,as_of,annual_return,monthly_flow,notes) VALUES(?,?,?,?,0,?,?,0,0,'')`, accountID, lot.Symbol, kind, symbol, value, date)
-				if err != nil {
-					return "", err
-				}
-				id, err = res.LastInsertId()
-				if err != nil {
-					return "", err
-				}
-				if _, err := tx.ExecContext(ctx, "INSERT INTO valuations(holding_id,date,price,source) VALUES(?,?,?,?)", id, date, value, source); err != nil {
-					return "", err
-				}
+			if newHolding {
 				created++
 			}
 			holdings[symbol] = id
 		}
+
 		k := key{id, lot.Date, lot.Units, lot.Price}
 		seen[k]++
 		var count int

@@ -26,8 +26,10 @@ const NSEReportsURL = "https://www.nseindia.com/all-reports"
 const BSEReportsURL = "https://www.bseindia.com/markets/MarketInfo/BhavCopy.aspx"
 
 type Report struct {
-	Prices  []storage.Price
-	Skipped int
+	Prices       []storage.Price
+	FundMappings []storage.FundMapping
+	Skipped      int
+	InvalidISINs int
 }
 
 func NSEURL(date string) (string, error) {
@@ -286,6 +288,12 @@ func parseAMFI(text string) (Report, error) {
 	if !ok {
 		return out, errors.New("AMFI header is missing Date")
 	}
+	isinColumns := []int{}
+	for _, name := range []string{"ISIN DIV PAYOUT/ ISIN GROWTH", "ISIN DIV REINVESTMENT"} {
+		if col, ok := cols[name]; ok {
+			isinColumns = append(isinColumns, col)
+		}
+	}
 	for i, line := range lines[1:] {
 		row := strings.Split(strings.TrimSpace(line), ";")
 		if len(row) == 1 {
@@ -296,6 +304,17 @@ func parseAMFI(text string) (Report, error) {
 		}
 		if _, err := strconv.ParseUint(row[0], 10, 64); err != nil {
 			return Report{}, fmt.Errorf("AMFI line %d: invalid scheme code", i+2)
+		}
+		for _, col := range isinColumns {
+			isin := normalize(row[col])
+			if isin == "" || isin == "-" || isin == "N.A." || isin == "N/A" {
+				continue
+			}
+			if len(isin) != 12 || strings.Trim(isin, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" {
+				out.InvalidISINs++
+				continue
+			}
+			out.FundMappings = append(out.FundMappings, storage.FundMapping{ISIN: isin, Symbol: "AMFI:" + row[0]})
 		}
 		if row[nav] == "" || row[nav] == "N.A." || row[nav] == "-" {
 			out.Skipped++
@@ -326,11 +345,14 @@ func Import(ctx context.Context, store *storage.Store, data []byte) (string, err
 	if err != nil {
 		return "", err
 	}
-	result, err := store.ApplyPrices(ctx, report.Prices)
+	result, err := store.ApplyPricesAndFundMappings(ctx, report.Prices, report.FundMappings)
 	if err != nil {
 		return "", err
 	}
 	text := fmt.Sprintf("Stored %d prices; updated %d holdings; skipped %d non-EQ/unavailable records. Older prices do not replace newer valuations.", len(report.Prices), result.Updated, report.Skipped)
+	if len(report.FundMappings) > 0 || report.InvalidISINs > 0 {
+		text += fmt.Sprintf("\nProcessed %d AMFI ISIN mappings; skipped %d invalid ISIN values.", len(report.FundMappings), report.InvalidISINs)
+	}
 	text += fmt.Sprintf("\nHoldings with newer valuations: %d; market holdings without a matching price in this import: %d.", result.Newer, len(result.Unmatched))
 	if len(result.Unmatched) > 0 {
 		text += "\nNo price for: " + strings.Join(result.Unmatched, ", ") + ". Check kind, identifier, exchange and NSE EQ series."

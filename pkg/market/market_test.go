@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,6 +129,59 @@ func TestUnavailableSourcePrices(t *testing.T) {
 		if err != nil || len(r.Prices) != 1 || r.Skipped != 1 {
 			t.Fatalf("report %+v: %v", r, err)
 		}
+	}
+}
+
+func TestAMFIMappingsPersistAndResolveTradebooks(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "worth.db")
+	s, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAccount(ctx, portfolio.Account{Name: "Broker"}); err != nil {
+		t.Fatal(err)
+	}
+	nav := "Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Net Asset Value;Date\n" +
+		"123456;INF000000001;INF000000002;Fund;100;01-Jan-2026\n" +
+		"123457;INF000000003;-;Unavailable;N.A.;01-Jan-2026\n"
+	if _, err := Import(ctx, s, []byte(nav)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveHolding(ctx, portfolio.Holding{AccountID: 1, Name: "Unavailable", Kind: portfolio.MutualFund, Symbol: "123457", Units: 1, Price: 50, AsOf: "2026-01-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	header := "symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time\n"
+	book := header +
+		"Fund,INF000000002,2026-01-01,BSE,MF,,buy,false,1,100,1,1,2026-01-01T00:00:00\n" +
+		"Unavailable,INF000000003,2026-01-01,BSE,MF,,buy,false,1,50,2,2,2026-01-01T00:00:00\n"
+	if _, err := s.ImportTradebook(ctx, 1, []byte(book), nil); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.Snapshot(ctx)
+	if err != nil || len(snapshot.Holdings) != 2 || len(snapshot.Purchases) != 2 {
+		t.Fatalf("holdings and purchases: %+v %v", snapshot, err)
+	}
+	// A later report may associate the same ISIN with a different scheme.
+	conflict := "Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Net Asset Value;Date\n" +
+		"123458;INF000000002;-;Different fund;200;02-Jan-2026\n"
+	if _, err := Import(ctx, s, []byte(conflict)); err != nil {
+		t.Fatal(err)
+	}
+	one := header + "Fund,INF000000002,2026-01-01,BSE,MF,,buy,false,1,100,1,1,2026-01-01T00:00:00\n"
+	if _, err := s.ImportTradebook(ctx, 1, []byte(one), nil); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("ambiguous ISIN accepted: %v", err)
+	}
+	if _, err := s.ImportTradebook(ctx, 1, []byte(one), map[string]string{"INF000000002": "AMFI:123456"}); err != nil {
+		t.Fatalf("explicit mapping did not override ambiguity: %v", err)
 	}
 }
 

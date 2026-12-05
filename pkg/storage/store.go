@@ -25,6 +25,11 @@ type Price struct {
 	Source string
 }
 
+type FundMapping struct {
+	ISIN   string
+	Symbol string
+}
+
 type Snapshot struct {
 	Accounts   []portfolio.Account
 	Holdings   []portfolio.Holding
@@ -99,6 +104,10 @@ CREATE TABLE IF NOT EXISTS prices (
  price REAL NOT NULL CHECK(price > 0), source TEXT NOT NULL,
  PRIMARY KEY(kind, symbol, date)
 );
+CREATE TABLE IF NOT EXISTS fund_isins (
+ isin TEXT NOT NULL, symbol TEXT NOT NULL,
+ PRIMARY KEY(isin, symbol)
+);
 CREATE TABLE IF NOT EXISTS purchases (
  id INTEGER PRIMARY KEY, holding_id INTEGER NOT NULL REFERENCES holdings(id) ON DELETE CASCADE,
  date TEXT NOT NULL, units REAL NOT NULL CHECK(units > 0), price REAL NOT NULL CHECK(price > 0)
@@ -109,6 +118,16 @@ CREATE TABLE IF NOT EXISTS sales (
  date TEXT NOT NULL, units REAL NOT NULL CHECK(units > 0), price REAL NOT NULL CHECK(price > 0)
 );
 CREATE INDEX IF NOT EXISTS sales_holding ON sales(holding_id);
+CREATE TABLE IF NOT EXISTS tradebook_imports (
+ account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ exchange TEXT NOT NULL, segment TEXT NOT NULL, trade_id TEXT NOT NULL,
+ execution_time TEXT NOT NULL,
+ purchase_id INTEGER REFERENCES purchases(id) ON DELETE CASCADE,
+ sale_id INTEGER REFERENCES sales(id) ON DELETE CASCADE,
+ CHECK ((purchase_id IS NOT NULL) != (sale_id IS NOT NULL)),
+ PRIMARY KEY(account_id, exchange, segment, trade_id),
+ UNIQUE(purchase_id), UNIQUE(sale_id)
+);
 CREATE TABLE IF NOT EXISTS watchlist (symbol TEXT PRIMARY KEY);
 PRAGMA user_version = 3;
 `)
@@ -321,6 +340,11 @@ type PriceResult struct {
 
 // ApplyPrices retains dated source prices and never replaces a newer valuation.
 func (s *Store) ApplyPrices(ctx context.Context, prices []Price) (PriceResult, error) {
+	return s.ApplyPricesAndFundMappings(ctx, prices, nil)
+}
+
+// ApplyPricesAndFundMappings stores NAV identifier mappings alongside prices atomically.
+func (s *Store) ApplyPricesAndFundMappings(ctx context.Context, prices []Price, mappings []FundMapping) (PriceResult, error) {
 	var result PriceResult
 	if len(prices) == 0 {
 		return result, errors.New("no usable prices found")
@@ -330,6 +354,17 @@ func (s *Store) ApplyPrices(ctx context.Context, prices []Price) (PriceResult, e
 		return result, err
 	}
 	defer tx.Rollback()
+	for _, mapping := range mappings {
+		isin := strings.ToUpper(strings.TrimSpace(mapping.ISIN))
+		symbol := portfolio.PriceSymbol(portfolio.MutualFund, mapping.Symbol)
+		code := strings.TrimPrefix(symbol, "AMFI:")
+		if len(isin) != 12 || strings.Trim(isin, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" || !strings.HasPrefix(symbol, "AMFI:") || code == "" || strings.Trim(code, "0123456789") != "" {
+			return result, fmt.Errorf("invalid AMFI mapping for ISIN %q", mapping.ISIN)
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO fund_isins(isin,symbol) VALUES(?,?) ON CONFLICT DO NOTHING", isin, symbol); err != nil {
+			return result, err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,kind,symbol FROM holdings WHERE kind IN ('stock','mutual_fund','gold','silver','debt') ORDER BY id`)
 	if err != nil {
 		return result, err

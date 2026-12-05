@@ -35,7 +35,8 @@ Use a terminal at least 86 columns by 22 rows, preferably 120 by 36.
    available account IDs. Enter a holding, its quantity, current unit price,
    valuation date, expected annual return, and optional monthly contribution.
 3. Select **Price updates** to import market prices or download published NAVs.
-4. Select **Projections**, then `+` / `-` to change the 1–50 year horizon.
+4. On **Land**, edit a holding's price or calculate it using its annual
+   appreciation rate.
 
 **All holdings** is a read-only account summary: each account's net holding
 value, its percentage of total net worth, and a **TOTAL** value row. Loans
@@ -52,6 +53,7 @@ and account details in **Accounts**.
 | `PgUp` / `PgDn`, `Home` / `End` | Scroll content |
 | `n` | New account / holding; on Price updates, download NSE for a date |
 | `e` | Edit selected account / holding |
+| `c` | On Land: calculate the selected holding's price using its annual rate |
 | `d` | Delete selected record, with `y` / `n` confirmation |
 | `h` | Show selected holding's latest 100 unit-price valuations |
 | `p` | Open purchases for selected stock, mutual fund, gold, silver or debt ETF |
@@ -85,6 +87,16 @@ All amounts are INR. Loans are stored as positive balances and subtracted from
 net worth. Annual rates are percentages, not decimals: enter `12` for 12%.
 Use ungrouped numeric input, for example `125000.50`, not `1,25,000.50`.
 Manual valuations require an explicit `YYYY-MM-DD` date.
+
+### Land price updates
+
+Select a land holding on **Land**. Press `e` to edit its unit price and
+valuation date, or `c` to calculate its unit price at a new date.
+Calculation compounds the current unit price at the holding's annual rate:
+`price * (1 + rate / 100) ^ (elapsed days / 365)`. Monthly flows are not
+included. The calculation date must be later than the current valuation date.
+Each update affects only the selected holding, even if identifiers match, and
+is recorded in its valuation history. Units are unchanged.
 
 ### Gold and silver ETFs
 
@@ -228,55 +240,48 @@ roll back new holdings and purchases. All imported purchase quantities count
 toward the holding's total units (less recorded sales); an open-lots snapshot
 must not be mixed with an already complete historical ledger.
 
-## Stock Analysis watchlist
+### Import broker tradebook CSV
 
-The **Stock Analysis** panel watches stocks and ETFs independently of your
-holdings. It uses only the price history already imported into the same SQLite
-database; it does not download historical data or place trades.
+Import NSE EQ or MF tradebooks containing buys and sells:
 
-1. Import bhavcopies for the dates you want to analyze.
-2. Select **Stock Analysis**, press `n`, and type a ticker, ETF symbol, or BSE
-   security code to filter the imported security list.
-3. Use `Up` / `Down` and `Enter` to add a security. Already-watched entries are
-   excluded. The watchlist is saved across restarts.
-4. In the watchlist, use `Tab` to focus content, `Up` / `Down` to select, and
-   `Enter` to view the chart, indicators and dated closes. `Esc` returns.
-5. `d` removes a watch, keeping all price history and holdings untouched.
-   `r` reloads after importing additional reports from the CLI.
+```sh
+./worth -db ./portfolio.db import-tradebook -account 1 tradebook-EQ.csv
+./worth -db ./portfolio.db import-tradebook -account 1 -mf-map funds.csv tradebook-MF.csv
+```
 
-The picker lists stock/ETF identifiers from imported prices, even when you do
-not own them. ETF prices share the stock-price catalog. NSE securities use
-tickers; BSE entries use their security codes. Search is by identifier, not
-company name (names are not stored in the current price catalog).
+For MF, create a mapping CSV using the fund's tradebook ISIN and the exact AMFI
+scheme code used for its NAV and holding, for example:
 
-Details include:
+```csv
+isin,amfi
+INF000000001,123456
+```
 
-* Latest recorded close and its actual trading date.
-* Percentage change from the previous **imported observation**.
-* 5-, 20-, and 50-observation simple moving averages (SMA).
-* 20-observation momentum: `(latest / close 20 observations earlier - 1) * 100`.
-* An ASCII chart of up to the latest 70 observations (fewer in narrow terminals)
-  and a scrollable close history, using at most the latest 250 observations.
-* **Uptrend** when `close > SMA5 > SMA20 > SMA50` and momentum is positive;
-  **Downtrend** for the reverse ordering with negative momentum; otherwise
-  **Mixed / sideways** once sufficient history exists.
+Import matching bhavcopy/NAV prices first or create the holdings manually.
+New holdings use the latest cached price, not the trade price. EQ trades match
+NSE tickers; MF trades match mapped AMFI codes. BSE equity trades, non-EQ
+series and auction trades are rejected because their identifiers are not
+interchangeable with NSE prices. Existing stock, gold, silver and debt ETF
+holdings matching the same stock identifier retain their category.
 
-SMA5/20/50 require at least 5/20/50 distinct dated closes; momentum requires
-21. Trend labels require 50. Missing indicators show `N/A`; with fewer than
-50 observations the trend is **Insufficient history**, not a trade signal.
-Importing the same date again corrects its price without adding an observation.
-
-**These are descriptive indicators, not buy/sell recommendations.** Import
-consecutive trading dates for session-based interpretation. Missing dates are
-not filled, so daily change and moving averages may span gaps. Prices are
-unadjusted for splits, dividends and corporate actions; these can create
-misleading trends. An old last-imported close is not a live quote.
+The entire file is atomic. Sales require earlier purchase lots; a partial
+tradebook can fail if it omits them. Imports retain broker trade IDs per
+account, exchange and segment, making reimports idempotent and keeping distinct
+trades even when their amounts match. Changed trade details are rejected.
+Potential matches to ledger entries without trade IDs are rejected for manual
+resolution instead of silently duplicating or discarding a trade. Deleting a
+ledger entry also removes its imported ID; editing one causes an error on
+reimport until reconciled. The ledger uses FIFO, with same-day purchases before
+sales; same-day purchases from one import are ordered by execution time, while
+existing records keep their insertion order. Brokerage, taxes and corporate
+actions are not included. An earlier same-day purchase cannot be imported
+after a later tradebook purchase for the same holding.
 
 ## EOD prices
 
 This is **not a live trading terminal**. Values come from dated EOD reports,
-published NAVs, or manual estimates. The overview shows the oldest valuation;
-each holding displays its own date. Expected returns are independent assumptions,
+published NAVs, or manual estimates. Each holding displays its own date.
+Expected returns are independent assumptions,
 not estimated from a single day's market data.
 
 Use the **same database** for the TUI and imports. Launching `./worth` without
