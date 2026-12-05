@@ -22,7 +22,7 @@ func TestAccountTotals(t *testing.T) {
 		{ID: 2, AccountID: 1, Name: "Hidden ETF", Kind: portfolio.Gold, Units: 5, Price: 100},
 		{ID: 3, AccountID: 2, Name: "Hidden loan", Kind: portfolio.HomeLoan, Units: 1, Price: 500},
 	}
-	m.page = 2
+	m.page = pageAccountTotals
 	for _, size := range [][2]int{{120, 36}, {100, 24}, {86, 22}} {
 		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		view := m.view.View()

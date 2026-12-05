@@ -19,7 +19,7 @@ func TestTradeImportEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Update(m.reload("Ready")())
-	m.page = 1
+	m.page = pageAccounts
 	press(m, "i")
 	if m.editor == nil || m.editor.kind != "trade import" || m.editor.id != m.snapshot.Accounts[0].ID {
 		t.Fatal("wrong trade destination")
@@ -64,7 +64,7 @@ func TestDebtTradeImportFromPage(t *testing.T) {
 	if len(hs) != 1 || hs[0].Kind != portfolio.Debt || hs[0].Units != 10 || hs[0].PurchaseCount != 2 {
 		t.Fatalf("debt trades not imported: %+v", hs)
 	}
-	m.page = 5
+	m.page = pageHomeLoan
 	press(m, "i")
 	if m.editor != nil {
 		t.Fatal("loan page should not import trades")

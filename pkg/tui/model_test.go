@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,7 +57,6 @@ func complete(t *testing.T, m *Model, cmd tea.Cmd) {
 
 func TestAccountHoldingWorkflow(t *testing.T) {
 	m := newTestModel(t)
-	press(m, "down")
 	press(m, "n")
 	if m.editor == nil || m.editor.kind != "account" {
 		t.Fatal("did not open account editor")
@@ -134,32 +132,9 @@ func TestLayoutBounds(t *testing.T) {
 	}
 }
 
-func TestProjectionsAndEmptyState(t *testing.T) {
-	m := newTestModel(t)
-	if !strings.Contains(m.View(), "Get started:") {
-		t.Fatal("missing onboarding")
-	}
-	m.page = 8
-	m.years = 50
-	press(m, "+")
-	if m.years != 50 {
-		t.Fatal("horizon exceeded maximum")
-	}
-	m.years = 1
-	press(m, "-")
-	if m.years != 1 {
-		t.Fatal("horizon below minimum")
-	}
-	m.snapshot.Holdings = []portfolio.Holding{{AccountID: 1, Name: "Bad", Kind: portfolio.Cash, Units: 1, Price: math.NaN(), AsOf: "2026-10-19"}}
-	m.renderContent()
-	if !strings.Contains(m.view.View(), "finite") {
-		t.Fatal("projection failure hidden")
-	}
-}
-
 func TestContentScrolling(t *testing.T) {
 	m := newTestModel(t)
-	m.page = 9
+	m.page = pagePriceUpdates
 	m.sidebar = false
 	m.Update(tea.WindowSizeMsg{Width: 86, Height: 22})
 	press(m, "j")
@@ -172,13 +147,27 @@ func TestContentScrolling(t *testing.T) {
 	}
 }
 
+func TestPriceUpdateShortcuts(t *testing.T) {
+	m := newTestModel(t)
+	m.page = pagePriceUpdates
+	press(m, "i")
+	if m.editor == nil || m.editor.kind != "import" {
+		t.Fatal("price import editor not opened")
+	}
+	press(m, "esc")
+	press(m, "n")
+	if m.editor == nil || m.editor.kind != "nse" {
+		t.Fatal("NSE download editor not opened")
+	}
+}
+
 func TestMetalPurchaseWorkflow(t *testing.T) {
 	for _, tc := range []struct {
 		page   int
 		kind   portfolio.Kind
 		symbol string
 	}{
-		{10, portfolio.Gold, "GOLDBEES"}, {11, portfolio.Silver, "SILVERBEES"}, {pageDebt, portfolio.Debt, "LIQUIDBEES"},
+		{pageGold, portfolio.Gold, "GOLDBEES"}, {pageSilver, portfolio.Silver, "SILVERBEES"}, {pageDebt, portfolio.Debt, "LIQUIDBEES"},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			m := newTestModel(t)
@@ -249,7 +238,7 @@ func TestMetalPurchaseWorkflow(t *testing.T) {
 
 func TestNoAccountErrorAndQuit(t *testing.T) {
 	m := newTestModel(t)
-	m.page = 3
+	m.page = pageStock
 	press(m, "n")
 	if m.editor != nil || !m.failed {
 		t.Fatal("holding editor opened without an account")

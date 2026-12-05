@@ -16,20 +16,47 @@ import (
 	"worth/pkg/storage"
 )
 
-var pages = []string{"Overview", "Accounts", "All holdings", "Indian stocks", "Mutual funds", "Home loans", "Land", "Cash & other", "Projections", "Price updates", "Gold ETFs", "Silver ETFs", "Debt", "Stock Analysis"}
+var pages = []string{"Accounts",
+	"All holdings",
+	"Indian stocks",
+	"Mutual funds",
+	"Home loans",
+	"Land",
+	"Cash & other",
+	"Gold ETFs",
+	"Silver ETFs",
+	"Debt",
+	"Price updates"}
 
 const (
-	pageDebt     = 12
-	pageAnalysis = 13
+	pageAccounts      = 0
+	pageAccountTotals = 1
+	pageStock         = 2
+	pageMutualFund    = 3
+	pageHomeLoan      = 4
+	pageLand          = 5
+	pageCash          = 6
+	pageGold          = 7
+	pageSilver        = 8
+	pageDebt          = 9
+	pagePriceUpdates  = 10
 )
 
 // pageKinds is the default kind for new holdings and trade imports on each holding page.
 var pageKinds = map[int]portfolio.Kind{
-	3: portfolio.Stock, 4: portfolio.MutualFund, 5: portfolio.HomeLoan, 6: portfolio.Land, 7: portfolio.Cash,
-	10: portfolio.Gold, 11: portfolio.Silver, pageDebt: portfolio.Debt,
+	pageStock:      portfolio.Stock,
+	pageMutualFund: portfolio.MutualFund,
+	pageHomeLoan:   portfolio.HomeLoan,
+	pageLand:       portfolio.Land,
+	pageCash:       portfolio.Cash,
+	pageGold:       portfolio.Gold,
+	pageSilver:     portfolio.Silver,
+	pageDebt:       portfolio.Debt,
 }
 
-func holdingPage(page int) bool { return page >= 3 && page <= 7 || page >= 10 && page <= pageDebt }
+func holdingPage(page int) bool {
+	return page >= pageStock && page <= pageDebt
+}
 
 var accent = lipgloss.NewStyle().Foreground(lipgloss.Color("#A78BFA")).Bold(true)
 var muted = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
@@ -75,7 +102,6 @@ type Model struct {
 	status            string
 	failed            bool
 	busy              bool
-	years             int
 	editor            *editor
 	confirm           *deletion
 	priceReport       string
@@ -83,13 +109,10 @@ type Model struct {
 	historyID         int64
 	purchaseHoldingID int64
 	salesMode         bool
-	analysisPicker    bool
-	analysisSearch    textinput.Model
-	analysisDetail    bool
 }
 
 func New(ctx context.Context, store *storage.Store, path string) *Model {
-	return &Model{ctx: ctx, store: store, path: path, sidebar: true, years: 10, view: viewport.New(70, 20), busy: true, status: "Loading portfolio..."}
+	return &Model{ctx: ctx, store: store, path: path, sidebar: true, view: viewport.New(70, 20), busy: true, status: "Loading portfolio..."}
 }
 
 func (m *Model) Init() tea.Cmd { return m.reload("Ready. Add an account, then holdings.") }
@@ -186,16 +209,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if m.page == pageAnalysis && m.analysisPicker {
-			return m, m.updateAnalysisPicker(msg)
-		}
 		switch msg.String() {
 		case "q":
 			return m, tea.Quit
 		case "tab", "shift+tab":
 			m.sidebar = !m.sidebar
 		case "esc":
-			m.analysisDetail = false
 			m.purchaseHoldingID = 0
 			m.cursor = 0
 			m.historyID = 0
@@ -210,20 +229,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				delta = -1
 			}
 			if m.sidebar {
-				m.analysisDetail = false
 				m.purchaseHoldingID = 0
 				m.page = (m.page + delta + len(pages)) % len(pages)
 				m.cursor = 0
 				m.historyID = 0
 				m.view.GotoTop()
-			} else if m.page == pageAnalysis && !m.analysisDetail {
-				m.cursor += delta
-				m.clamp()
-				m.view.SetYOffset(max(0, m.cursor-m.view.Height+6))
 			} else if m.purchaseHoldingID != 0 {
 				m.cursor += delta
 				m.clamp()
-			} else if m.historyID == 0 && (m.page == 1 || holdingPage(m.page)) {
+			} else if m.historyID == 0 && (m.page == pageAccounts || holdingPage(m.page)) {
 				m.cursor += delta
 				m.clamp()
 				row := m.cursor
@@ -245,24 +259,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter", "l":
 			m.sidebar = false
-			if m.page == pageAnalysis && len(m.snapshot.Watchlist) > 0 {
-				m.analysisDetail = true
-				m.view.GotoTop()
-			}
 		case "n":
-			if m.page == pageAnalysis {
-				m.openAnalysisPicker()
-			} else if m.purchaseHoldingID != 0 {
+			if m.purchaseHoldingID != 0 {
 				if m.salesMode {
 					m.openSale(nil)
 				} else {
 					m.openPurchase(nil)
 				}
-			} else if m.page == 1 {
+			} else if m.page == pageAccounts {
 				m.openAccount(nil)
 			} else if holdingPage(m.page) {
 				m.openHolding(nil)
-			} else if m.page == 9 {
+			} else if m.page == pagePriceUpdates {
 				m.openSimple("nse", "NSE trading date (YYYY-MM-DD)", storage.Today())
 			}
 		case "e":
@@ -277,20 +285,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					p := ps[m.cursor]
 					m.openPurchase(&p)
 				}
-			} else if m.page == 1 && len(m.snapshot.Accounts) > 0 {
+			} else if m.page == pageAccounts && len(m.snapshot.Accounts) > 0 {
 				a := m.snapshot.Accounts[m.cursor]
 				m.openAccount(&a)
 			} else if h := m.currentHolding(); h != nil {
 				m.openHolding(h)
 			}
 		case "d":
-			if m.page == pageAnalysis && len(m.snapshot.Watchlist) > 0 {
-				symbol := m.snapshot.Watchlist[m.cursor].Symbol
-				m.analysisDetail = false
-				return m, m.work(func() (string, error) {
-					return "Removed " + symbol + " from watchlist (price history retained).", m.store.RemoveWatch(m.ctx, symbol)
-				})
-			} else if m.purchaseHoldingID != 0 {
+			if m.purchaseHoldingID != 0 {
 				if m.salesMode {
 					sales := m.sales()
 					if len(sales) > 0 {
@@ -301,7 +303,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					p := ps[m.cursor]
 					m.confirm = &deletion{id: p.ID, name: "purchase " + p.Date, purchaseHoldingID: p.HoldingID}
 				}
-			} else if m.page == 1 && len(m.snapshot.Accounts) > 0 {
+			} else if m.page == pageAccounts && len(m.snapshot.Accounts) > 0 {
 				a := m.snapshot.Accounts[m.cursor]
 				m.confirm = &deletion{account: true, id: a.ID, name: a.Name}
 			} else if h := m.currentHolding(); h != nil {
@@ -346,16 +348,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor = 0
 				m.view.GotoTop()
 			}
-		case "+", "=":
-			if m.page == 8 && m.years < 50 {
-				m.years++
-			}
-		case "-":
-			if m.page == 8 && m.years > 1 {
-				m.years--
+		case "c":
+			if m.page == pageLand && m.historyID == 0 && m.purchaseHoldingID == 0 {
+				m.openLandCalculation()
 			}
 		case "i":
-			if m.page == 1 && len(m.snapshot.Accounts) > 0 {
+			if m.page == pageAccounts && len(m.snapshot.Accounts) > 0 {
 				a := m.snapshot.Accounts[m.cursor]
 				m.openTradeImport(a.ID, portfolio.Stock)
 			} else if kind, ok := pageKinds[m.page]; ok && kind.Investment() && m.purchaseHoldingID == 0 && len(m.snapshot.Accounts) > 0 {
@@ -364,11 +362,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					account = h.AccountID
 				}
 				m.openTradeImport(account, kind)
-			} else if m.page == 9 {
+			} else if m.page == pagePriceUpdates {
 				m.openSimple("import", "CSV / ZIP / AMFI file path", "")
 			}
 		case "a":
-			if m.page == 9 {
+			if m.page == pagePriceUpdates {
 				return m, m.work(func() (string, error) {
 					data, err := market.Download(m.ctx, market.AMFIURL)
 					if err != nil {
@@ -400,7 +398,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) resize() {
 	m.view.Width = max(20, m.width-28)
 	m.view.Height = max(3, m.height-7)
-	m.analysisSearch.Width = max(15, m.view.Width-6)
 	if m.editor != nil {
 		for i := range m.editor.fields {
 			m.editor.fields[i].input.Width = max(12, m.view.Width-4)
@@ -412,12 +409,13 @@ func (m *Model) resize() {
 func (m *Model) holdings() []portfolio.Holding {
 	var out []portfolio.Holding
 	for _, h := range m.snapshot.Holdings {
-		match := m.page == 3 && h.Kind == portfolio.Stock ||
-			m.page == 4 && h.Kind == portfolio.MutualFund ||
-			m.page == 5 && h.Kind == portfolio.HomeLoan ||
-			m.page == 6 && h.Kind == portfolio.Land ||
-			m.page == 7 && (h.Kind == portfolio.Cash || h.Kind == portfolio.Other)
-		match = match || m.page == 10 && h.Kind == portfolio.Gold || m.page == 11 && h.Kind == portfolio.Silver ||
+		match := m.page == pageStock && h.Kind == portfolio.Stock ||
+			m.page == pageMutualFund && h.Kind == portfolio.MutualFund ||
+			m.page == pageHomeLoan && h.Kind == portfolio.HomeLoan ||
+			m.page == pageLand && h.Kind == portfolio.Land ||
+			m.page == pageCash && (h.Kind == portfolio.Cash || h.Kind == portfolio.Other) ||
+			m.page == pageGold && h.Kind == portfolio.Gold ||
+			m.page == pageSilver && h.Kind == portfolio.Silver ||
 			m.page == pageDebt && h.Kind == portfolio.Debt
 		if match {
 			out = append(out, h)
@@ -439,19 +437,13 @@ func (m *Model) currentHolding() *portfolio.Holding {
 
 func (m *Model) clamp() {
 	n := len(m.holdings())
-	if m.page == 1 {
+	if m.page == pageAccounts {
 		n = len(m.snapshot.Accounts)
 	}
 	if m.purchaseHoldingID != 0 {
 		n = len(m.purchases())
 		if m.salesMode {
 			n = len(m.sales())
-		}
-	}
-	if m.page == pageAnalysis {
-		n = len(m.snapshot.Watchlist)
-		if m.analysisPicker {
-			n = len(m.analysisMatches())
 		}
 	}
 	m.cursor = max(0, min(m.cursor, n-1))
@@ -469,8 +461,6 @@ func (m *Model) accountName(id int64) string {
 func (m *Model) renderContent() {
 	content := ""
 	switch {
-	case m.page == pageAnalysis && m.analysisPicker:
-		content = m.analysisPickerView()
 	case m.editor != nil:
 		e := m.editor
 		var b strings.Builder
@@ -508,56 +498,17 @@ func (m *Model) renderContent() {
 		content = b.String()
 	default:
 		switch m.page {
-		case 0:
-			content = m.overview()
-		case 1:
+		case pageAccounts:
 			content = m.accountsView()
-		case 2:
+		case pageAccountTotals:
 			content = m.accountTotalsView()
-		case 8:
-			content = m.projectionsView()
-		case 9:
+		case pagePriceUpdates:
 			content = m.pricesView()
-		case pageAnalysis:
-			content = m.analysisView()
 		default:
 			content = m.holdingsView()
 		}
 	}
 	m.view.SetContent(lipgloss.NewStyle().Width(m.view.Width).Render(content))
-}
-
-func (m *Model) overview() string {
-	var assets, debt float64
-	byKind := map[portfolio.Kind]float64{}
-	var oldest string
-	for _, h := range m.snapshot.Holdings {
-		v := h.Value()
-		if v < 0 {
-			debt -= v
-		} else {
-			assets += v
-		}
-		byKind[h.Kind] += v
-		if oldest == "" || h.AsOf < oldest {
-			oldest = h.AsOf
-		}
-	}
-	var b strings.Builder
-	b.WriteString(accent.Render("YOUR NET WORTH") + "\n\n")
-	fmt.Fprintf(&b, "Net worth    %s\nAssets       %s\nLiabilities  %s\n\n", portfolio.INR(assets-debt), portfolio.INR(assets), portfolio.INR(debt))
-	fmt.Fprintf(&b, "%d accounts  |  %d holdings\n\n", len(m.snapshot.Accounts), len(m.snapshot.Holdings))
-	for _, k := range portfolio.Kinds {
-		fmt.Fprintf(&b, "%-14s %s\n", k, portfolio.INR(byKind[k]))
-	}
-	if oldest != "" {
-		fmt.Fprintf(&b, "\nOldest holding valuation: %s\nPrices are dated snapshots, not live quotes.\n", oldest)
-	}
-	if len(m.snapshot.Accounts) == 0 {
-		b.WriteString("\nGet started:\n1. Select Accounts, press n to add an account.\n2. Select an asset category, press n to add an asset or loan.\n3. Use Price updates to import EOD prices or AMFI NAVs.\n")
-	}
-	b.WriteString("\nAll amounts in INR. Home loans reduce net worth.\nReference numbers are stored locally; do not store passwords.")
-	return b.String()
 }
 
 func (m *Model) accountsView() string {
@@ -596,7 +547,7 @@ func (m *Model) accountTotalsView() string {
 		kind  portfolio.Kind
 		label string
 	}{
-		{portfolio.Stock, "Stocks"}, {portfolio.MutualFund, "Mutual funds"}, {portfolio.Gold, "Gold"}, {portfolio.Silver, "Silver"}, {portfolio.Debt, "Debt"},
+		{portfolio.Stock, "Stocks"}, {portfolio.MutualFund, "Mutual funds"}, {portfolio.Gold, "Gold"}, {portfolio.Silver, "Silver"}, {portfolio.Debt, "Debt"}, {portfolio.Land, "Property"},
 	}
 	balances := make(map[int64]float64)
 	byKind := make(map[kindKey]float64)
@@ -651,6 +602,9 @@ func (m *Model) holdingsView() string {
 	keys := "   n new | e edit | d delete | h history | p buys | s sell"
 	if pageKinds[m.page].Investment() {
 		keys += " | i import trades"
+	}
+	if m.page == pageLand {
+		keys += " | c calculate price"
 	}
 	b.WriteString(accent.Render(strings.ToUpper(pages[m.page])) + keys + "\n")
 	nameWidth := max(10, min(22, m.view.Width-46))
@@ -712,30 +666,6 @@ func (m *Model) holdingsView() string {
 	return b.String()
 }
 
-func (m *Model) projectionsView() string {
-	points, err := portfolio.Project(m.snapshot.Holdings, m.years)
-	if err != nil {
-		return bad.Render(err.Error())
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s  +/- horizon: %d years\n\n", accent.Render("FUTURE NET WORTH"), m.years)
-	b.WriteString("Scenario from current recorded balances (not a guaranteed return).\n")
-	b.WriteString("Assets compound at expected annual return; contributions at month end.\n")
-	b.WriteString("Loans accrue interest monthly less EMI, floored at zero.\n")
-	b.WriteString("Contributions/EMIs are external cash flows, not debited from cash holdings.\n")
-	b.WriteString("No taxes, inflation, fees or cross-account transfers modeled.\n\n")
-	fmt.Fprintf(&b, "%-5s %20s %20s %20s\n", "Year", "Assets", "Debt", "Net worth")
-	for _, p := range points {
-		fmt.Fprintf(&b, "%-5d %20s %20s %20s\n", p.Year, portfolio.INR(p.Assets), portfolio.INR(p.Liabilities), portfolio.INR(p.NetWorth))
-	}
-	for _, h := range m.snapshot.Holdings {
-		if h.Kind == portfolio.HomeLoan && h.MonthlyFlow <= h.Units*h.Price*h.AnnualReturn/1200 && h.Price > 0 {
-			fmt.Fprintf(&b, "\nWARNING: %s EMI does not cover initial monthly interest.\n", h.Name)
-		}
-	}
-	return b.String()
-}
-
 func (m *Model) pricesView() string {
 	report := ""
 	if m.priceReport != "" {
@@ -771,8 +701,9 @@ Generic CSV header: kind,symbol,price,date
   stock,NSE:RELIANCE,1400.50,2026-10-20
   mutual_fund,AMFI:120503,99.50,2026-10-20
 
-Home loans, land, cash and other assets use manual valuations.
+Home loans, cash and other assets use manual valuations.
 Select a holding and press e to update its price and date.
+On Land, press c to calculate a price from the annual rate.
 Imports retain dated prices and per-holding unit-price history.
 Older EOD data will not overwrite a newer holding valuation.
 No account information is sent to market-data sources.`
@@ -871,7 +802,7 @@ func (m *Model) openHolding(h *portfolio.Holding) {
 		m.failed = false
 	}
 	m.openEditor("holding", h.ID,
-		[]string{"Name", "Account ID", "Kind", "Price identifier (stocks / funds)", "Units (1 for balances / loans)", "Price per unit / outstanding INR", "Valuation date YYYY-MM-DD", "Expected annual return / loan interest %", "Monthly contribution / EMI INR", "Notes"},
+		[]string{"Name", "Account ID", "Kind", "Price identifier (optional for land)", "Units (1 for balances / loans)", "Price per unit / outstanding INR", "Valuation date YYYY-MM-DD", "Expected annual return / loan interest %", "Monthly contribution / EMI INR", "Notes"},
 		[]string{h.Name, strconv.FormatInt(h.AccountID, 10), string(h.Kind), h.Symbol, number(h.Units), number(h.Price), h.AsOf, number(h.AnnualReturn), number(h.MonthlyFlow), h.Notes})
 }
 
@@ -923,6 +854,8 @@ func (m *Model) saveEditor() (func() (string, error), error) {
 	e := m.editor
 	v := func(i int) string { return strings.TrimSpace(e.fields[i].input.Value()) }
 	switch e.kind {
+	case "land calculation":
+		return m.saveLandEditor(e)
 	case "trade import":
 		filename, kind, account := v(0), portfolio.Kind(v(1)), e.id
 		if filename == "" {

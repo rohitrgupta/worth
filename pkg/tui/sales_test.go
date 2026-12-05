@@ -27,7 +27,7 @@ func TestSaleWorkflowAndColumns(t *testing.T) {
 		}
 	}
 	m.Update(m.reload("Ready")())
-	m.page = 3
+	m.page = pageStock
 	press(m, "s")
 	if m.editor == nil || m.editor.kind != "sale" {
 		t.Fatal("sale editor did not open")
