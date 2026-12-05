@@ -28,6 +28,7 @@ func TestLandPriceUpdates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
 	if err := s.UpdateLandPrice(ctx, 1, "2026-01-01", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -83,5 +84,42 @@ func TestLandPriceUpdates(t *testing.T) {
 		if h.ID == 2 && math.Abs(h.Price-200*math.Pow(0.9, 182.0/365)) > 1e-9 {
 			t.Fatalf("fractional-year decrease: %v", h.Price)
 		}
+	}
+
+}
+
+func TestUnlistedStockPriceUpdates(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "worth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SaveAccount(ctx, portfolio.Account{Name: "Private equity"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveHolding(ctx, portfolio.Holding{
+		AccountID: 1, Name: "Acme", Kind: portfolio.UnlistedStock, Units: 10,
+		Price: 100, AsOf: "2025-01-01", AnnualReturn: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateUnlistedStockPrice(ctx, 1, "2026-01-01", nil); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := snapshot.Holdings[0]
+	if math.Abs(h.Price-110) > 1e-9 || h.Units != 10 || h.AsOf != "2026-01-01" {
+		t.Fatalf("unexpected unlisted stock: %+v", h)
+	}
+	history, err := s.History(ctx, h.ID)
+	if err != nil || len(history) != 2 || history[0].Source != "annual rate" {
+		t.Fatalf("history: %+v, %v", history, err)
+	}
+	if err := s.UpdateLandPrice(ctx, 1, "2027-01-01", nil); err == nil {
+		t.Fatal("land update accepted an unlisted stock")
 	}
 }

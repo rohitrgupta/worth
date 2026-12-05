@@ -5,14 +5,27 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"worth/pkg/portfolio"
 )
 
-// UpdateLandPrice records a manual unit price, or compounds the current price
-// at the holding's annual rate when price is nil.
+// UpdateLandPrice records a manual land unit price, or compounds the current
+// price at the holding's annual rate when price is nil.
 func (s *Store) UpdateLandPrice(ctx context.Context, id int64, date string, price *float64) error {
+	return s.UpdateAppreciatedPrice(ctx, id, date, price, portfolio.Land)
+}
+
+// UpdateUnlistedStockPrice updates an unlisted-stock valuation in the same
+// way as land, without requiring an exchange price feed.
+func (s *Store) UpdateUnlistedStockPrice(ctx context.Context, id int64, date string, price *float64) error {
+	return s.UpdateAppreciatedPrice(ctx, id, date, price, portfolio.UnlistedStock)
+}
+
+// UpdateAppreciatedPrice updates a manually priced asset by compounding its
+// current price at the annual rate when price is nil.
+func (s *Store) UpdateAppreciatedPrice(ctx context.Context, id int64, date string, price *float64, kind portfolio.Kind) error {
 	target, err := time.Parse(time.DateOnly, date)
 	if err != nil {
 		return errors.New("valuation date must be YYYY-MM-DD")
@@ -27,13 +40,16 @@ func (s *Store) UpdateLandPrice(ctx context.Context, id int64, date string, pric
 	err = tx.QueryRowContext(ctx, `SELECT id,account_id,name,kind,symbol,units,price,as_of,annual_return,monthly_flow,notes
  FROM holdings WHERE id=?`, id).Scan(&h.ID, &h.AccountID, &h.Name, &h.Kind, &h.Symbol, &h.Units, &h.Price, &h.AsOf, &h.AnnualReturn, &h.MonthlyFlow, &h.Notes)
 	if err != nil {
-		return fmt.Errorf("load land holding: %w", err)
+		return fmt.Errorf("load holding: %w", err)
 	}
-	if h.Kind != portfolio.Land {
-		return errors.New("holding is not land")
+	if kind != portfolio.Land && kind != portfolio.UnlistedStock {
+		return errors.New("holding kind does not support annual-rate valuation")
+	}
+	if h.Kind != kind {
+		return fmt.Errorf("holding is not %s", strings.ReplaceAll(string(kind), "_", " "))
 	}
 	if err := h.Validate(); err != nil {
-		return fmt.Errorf("invalid land holding: %w", err)
+		return fmt.Errorf("invalid holding: %w", err)
 	}
 	previous, err := time.Parse(time.DateOnly, h.AsOf)
 	if err != nil {

@@ -11,18 +11,19 @@ import (
 type Kind string
 
 const (
-	Stock      Kind = "stock"
-	MutualFund Kind = "mutual_fund"
-	Gold       Kind = "gold"
-	Silver     Kind = "silver"
-	Debt       Kind = "debt"
-	HomeLoan   Kind = "home_loan"
-	Land       Kind = "land"
-	Cash       Kind = "cash"
-	Other      Kind = "other"
+	Stock         Kind = "stock"
+	MutualFund    Kind = "mutual_fund"
+	Gold          Kind = "gold"
+	Silver        Kind = "silver"
+	Debt          Kind = "debt"
+	HomeLoan      Kind = "home_loan"
+	Land          Kind = "land"
+	UnlistedStock Kind = "unlisted_stock"
+	Cash          Kind = "cash"
+	Other         Kind = "other"
 )
 
-var Kinds = []Kind{Stock, MutualFund, Gold, Silver, Debt, HomeLoan, Land, Cash, Other}
+var Kinds = []Kind{Stock, MutualFund, Gold, Silver, Debt, HomeLoan, Land, UnlistedStock, Cash, Other}
 
 func (k Kind) Investment() bool {
 	return k == Stock || k == MutualFund || k == Gold || k == Silver || k == Debt

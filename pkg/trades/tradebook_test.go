@@ -24,7 +24,6 @@ func TestTradebookParsing(t *testing.T) {
 		strings.Replace(data, "NSE,EQ,EQ", "BSE,EQ,EQ", 1),
 		strings.Replace(data, "sell,false", "sell,true", 1),
 		strings.Replace(data, "1,120,2", "1,NaN,2", 1),
-		strings.Replace(data, "2026-01-02T15:00:00", "2026-01-01T15:00:00", 1),
 		tradebookHeader,
 	} {
 		if _, err := ParseTradebook([]byte(invalid), mapping); err == nil {

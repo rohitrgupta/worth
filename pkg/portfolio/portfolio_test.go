@@ -14,6 +14,7 @@ func TestPriceSymbol(t *testing.T) {
 		{Stock, "bse:500325", "BSE:500325"},
 		{MutualFund, "120503", "AMFI:120503"},
 		{MutualFund, "amfi:120503", "AMFI:120503"},
+		{UnlistedStock, " acme ", "ACME"},
 		{Cash, "", ""},
 		{Stock, "", ""},
 	} {
@@ -134,6 +135,9 @@ func TestInvestmentGain(t *testing.T) {
 		pct, _ = h.GainPercent()
 		if pct != 0 {
 			t.Fatalf("flat %v", pct)
+		}
+		if UnlistedStock.Investment() {
+			t.Fatal("unlisted stocks must not use market-price workflows")
 		}
 	}
 }

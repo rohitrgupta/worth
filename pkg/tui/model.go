@@ -22,6 +22,7 @@ var pages = []string{"Accounts",
 	"Mutual funds",
 	"Home loans",
 	"Land",
+	"Unlisted stocks",
 	"Cash & other",
 	"Gold ETFs",
 	"Silver ETFs",
@@ -35,23 +36,25 @@ const (
 	pageMutualFund    = 3
 	pageHomeLoan      = 4
 	pageLand          = 5
-	pageCash          = 6
-	pageGold          = 7
-	pageSilver        = 8
-	pageDebt          = 9
-	pagePriceUpdates  = 10
+	pageUnlistedStock = 6
+	pageCash          = 7
+	pageGold          = 8
+	pageSilver        = 9
+	pageDebt          = 10
+	pagePriceUpdates  = 11
 )
 
 // pageKinds is the default kind for new holdings and trade imports on each holding page.
 var pageKinds = map[int]portfolio.Kind{
-	pageStock:      portfolio.Stock,
-	pageMutualFund: portfolio.MutualFund,
-	pageHomeLoan:   portfolio.HomeLoan,
-	pageLand:       portfolio.Land,
-	pageCash:       portfolio.Cash,
-	pageGold:       portfolio.Gold,
-	pageSilver:     portfolio.Silver,
-	pageDebt:       portfolio.Debt,
+	pageStock:         portfolio.Stock,
+	pageMutualFund:    portfolio.MutualFund,
+	pageHomeLoan:      portfolio.HomeLoan,
+	pageLand:          portfolio.Land,
+	pageUnlistedStock: portfolio.UnlistedStock,
+	pageCash:          portfolio.Cash,
+	pageGold:          portfolio.Gold,
+	pageSilver:        portfolio.Silver,
+	pageDebt:          portfolio.Debt,
 }
 
 func holdingPage(page int) bool {
@@ -384,6 +387,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "c":
 			if m.page == pageLand && m.historyID == 0 && m.purchaseHoldingID == 0 {
 				m.openLandCalculation()
+			} else if m.page == pageUnlistedStock && m.historyID == 0 && m.purchaseHoldingID == 0 {
+				m.openUnlistedStockCalculation()
 			}
 		case "i":
 			if m.page == pageAccounts && len(m.snapshot.Accounts) > 0 {
@@ -446,6 +451,7 @@ func (m *Model) holdings() []portfolio.Holding {
 			m.page == pageMutualFund && h.Kind == portfolio.MutualFund ||
 			m.page == pageHomeLoan && h.Kind == portfolio.HomeLoan ||
 			m.page == pageLand && h.Kind == portfolio.Land ||
+			m.page == pageUnlistedStock && h.Kind == portfolio.UnlistedStock ||
 			m.page == pageCash && (h.Kind == portfolio.Cash || h.Kind == portfolio.Other) ||
 			m.page == pageGold && h.Kind == portfolio.Gold ||
 			m.page == pageSilver && h.Kind == portfolio.Silver ||
@@ -500,7 +506,7 @@ func (m *Model) renderContent() {
 		b.WriteString(accent.Render(strings.ToUpper(e.kind)+" EDITOR") + "\n")
 		b.WriteString("Tab / Shift+Tab: fields | Ctrl+S: save | Esc: cancel\n\n")
 		if e.kind == "holding" {
-			b.WriteString("Kinds: stock, mutual_fund, gold, silver, debt, home_loan, land, cash, other\n")
+			b.WriteString("Kinds: stock, mutual_fund, gold, silver, debt, home_loan, land, unlisted_stock, cash, other\n")
 			b.WriteString("Loan: price = outstanding, units = 1, return = interest, flow = EMI.\n")
 			b.WriteString("Other assets: price per unit, flow = monthly contribution.\n")
 			b.WriteString("Identifiers: RELIANCE (NSE) | BSE:500325 | 120503 (AMFI)\n")
@@ -582,7 +588,7 @@ func (m *Model) accountTotalsView() string {
 		kind  portfolio.Kind
 		label string
 	}{
-		{portfolio.Stock, "Stocks"}, {portfolio.MutualFund, "Mutual funds"}, {portfolio.Gold, "Gold"}, {portfolio.Silver, "Silver"}, {portfolio.Debt, "Debt"}, {portfolio.Land, "Property"},
+		{portfolio.Stock, "Stocks"}, {portfolio.MutualFund, "Mutual funds"}, {portfolio.Gold, "Gold"}, {portfolio.Silver, "Silver"}, {portfolio.Debt, "Debt"}, {portfolio.Land, "Property"}, {portfolio.UnlistedStock, "Unlisted stocks"},
 	}
 	balances := make(map[int64]float64)
 	byKind := make(map[kindKey]float64)
@@ -634,11 +640,11 @@ func clip(s string, n int) string {
 
 func (m *Model) holdingsView() string {
 	var b strings.Builder
-	keys := "   n new | e edit | d delete | h history | p buys | s sell"
+	keys := "   n new | e edit | d delete | h history"
 	if pageKinds[m.page].Investment() {
-		keys += " | t trades | i import trades"
+		keys += " | p buys | s sell | t trades | i import trades"
 	}
-	if m.page == pageLand {
+	if m.page == pageLand || m.page == pageUnlistedStock {
 		keys += " | c calculate price"
 	}
 	b.WriteString(accent.Render(strings.ToUpper(pages[m.page])) + keys + "\n")
@@ -648,7 +654,7 @@ func (m *Model) holdingsView() string {
 		nameWidth = max(10, min(22, m.view.Width-103))
 	}
 	if wide {
-		fmt.Fprintf(&b, "%-*s %7s %12s %10s %14s %14s %9s %10s\n", nameWidth, "Holding", "Units", "Avg Buy INR", "Latest INR", "Invested INR", "Value INR", "Gain %", "As of")
+		fmt.Fprintf(&b, "%-*s %8s %12s %14s %14s %14s %9s %10s\n", nameWidth, "Holding", "Units", "Avg Buy INR", "Latest INR", "Invested INR", "Value INR", "Gain %", "As of")
 	} else {
 		nameWidth = max(8, min(22, m.view.Width-49))
 		fmt.Fprintf(&b, "%-*s %7s %8s %7s %9s %5s %7s\n", nameWidth, "Holding", "Units", "Avg Buy", "Latest", "Invested", "Value", "Gain %")
@@ -670,7 +676,7 @@ func (m *Model) holdingsView() string {
 		}
 		line := fmt.Sprintf("%-*s %7g %8s %7.2f %9s %5.2f %7s", nameWidth, clip(h.Name, nameWidth), h.Units, avg, h.Price, invested, h.Value(), gain)
 		if wide {
-			line = fmt.Sprintf("%-*s %7g %12s %10.2f %14s %14.2f %9s %10s", nameWidth, clip(h.Name, nameWidth), h.Units, avg, h.Price, invested, h.Value(), gain, h.AsOf)
+			line = fmt.Sprintf("%-*s %8g %12s %14.2f %14s %14.2f %9s %10s", nameWidth, clip(h.Name, nameWidth), h.Units, avg, h.Price, invested, h.Value(), gain, h.AsOf)
 		}
 		if i == m.cursor {
 			line = selected.Render(line)
@@ -736,9 +742,9 @@ Generic CSV header: kind,symbol,price,date
   stock,NSE:RELIANCE,1400.50,2026-10-20
   mutual_fund,AMFI:120503,99.50,2026-10-20
 
-Home loans, cash and other assets use manual valuations.
+Home loans, land, unlisted stocks, cash and other assets use manual valuations.
 Select a holding and press e to update its price and date.
-On Land, press c to calculate a price from the annual rate.
+On Land or Unlisted stocks, press c to calculate a price from the annual rate.
 Imports retain dated prices and per-holding unit-price history.
 Older EOD data will not overwrite a newer holding valuation.
 No account information is sent to market-data sources.`
@@ -891,6 +897,8 @@ func (m *Model) saveEditor() (func() (string, error), error) {
 	switch e.kind {
 	case "land calculation":
 		return m.saveLandEditor(e)
+	case "unlisted stock calculation":
+		return m.saveUnlistedStockEditor(e)
 	case "trade import":
 		filename, kind, account := v(0), portfolio.Kind(v(1)), e.id
 		if filename == "" {

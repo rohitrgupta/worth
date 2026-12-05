@@ -78,3 +78,46 @@ func TestLandCalculationWithoutHolding(t *testing.T) {
 		}
 	}
 }
+
+func TestUnlistedStockPageAndCalculation(t *testing.T) {
+	m := newTestModel(t)
+	if err := m.store.SaveAccount(m.ctx, portfolio.Account{Name: "Private equity"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.SaveHolding(m.ctx, portfolio.Holding{
+		AccountID: 1, Name: "Acme", Kind: portfolio.UnlistedStock, Units: 10,
+		Price: 100, AsOf: "2025-01-01", AnnualReturn: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(m.reload("Ready")())
+	m.page = pageUnlistedStock
+	m.sidebar = false
+	m.renderContent()
+
+	if len(m.holdings()) != 1 || !strings.Contains(m.view.View(), "UNLISTED STOCKS") {
+		t.Fatal("unlisted stock page did not show its holding")
+	}
+	if !strings.Contains(m.view.View(), "c calculate price") {
+		t.Fatal("calculation shortcut not displayed")
+	}
+	press(m, "c")
+	if m.editor == nil || m.editor.kind != "unlisted stock calculation" {
+		t.Fatal("unlisted stock calculation did not open")
+	}
+	m.editor.fields[0].input.SetValue("2026-01-01")
+	complete(t, m, press(m, "ctrl+s"))
+	h := m.holdings()[0]
+	if h.Price < 109.999 || h.Price > 110.001 || h.AsOf != "2026-01-01" {
+		t.Fatalf("wrong unlisted stock valuation: %+v", h)
+	}
+}
+
+func TestUnlistedStockCalculationRejectsOtherKinds(t *testing.T) {
+	m := newTestModel(t)
+	m.page = pageUnlistedStock
+	press(m, "c")
+	if m.editor != nil || !m.failed || !strings.Contains(m.status, "unlisted stock") {
+		t.Fatal("calculation should require an unlisted stock")
+	}
+}

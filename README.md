@@ -35,8 +35,8 @@ Use a terminal at least 86 columns by 22 rows, preferably 120 by 36.
    available account IDs. Enter a holding, its quantity, current unit price,
    valuation date, expected annual return, and optional monthly contribution.
 3. Select **Price updates** to import market prices or download published NAVs.
-4. On **Land**, edit a holding's price or calculate it using its annual
-   appreciation rate.
+4. On **Land** or **Unlisted stocks**, edit a holding's price or calculate it
+   using its annual appreciation rate.
 
 **All holdings** is a read-only account summary: each account's net holding
 value, its percentage of total net worth, and a **TOTAL** value row. Loans
@@ -53,7 +53,7 @@ and account details in **Accounts**.
 | `PgUp` / `PgDn`, `Home` / `End` | Scroll content |
 | `n` | New account / holding; on Price updates, download NSE for a date |
 | `e` | Edit selected account / holding |
-| `c` | On Land: calculate the selected holding's price using its annual rate |
+| `c` | On Land / Unlisted stocks: calculate the selected price using its annual rate |
 | `d` | Delete selected record, with `y` / `n` confirmation |
 | `h` | Show selected holding's latest 100 unit-price valuations |
 | `p` | Open purchases for selected stock, mutual fund, gold, silver or debt ETF |
@@ -81,6 +81,7 @@ Use scrolling to reach record details below longer lists.
 | `debt` | Debt / liquid / bond ETF units and market price per unit | Expected annual return | New investment |
 | `home_loan` | **1** and positive outstanding balance | Loan interest | EMI |
 | `land` | **1** and total estimated value, or area and price per unit | Expected appreciation | Additional investment |
+| `unlisted_stock` | Shares and manually valued price per share | Expected appreciation | Additional investment |
 | `cash` | **1** and current bank / cash balance | Expected interest, or zero | Savings contribution |
 | `other` | Units and manual value | Expected annual return | Additional investment |
 
@@ -89,10 +90,10 @@ net worth. Annual rates are percentages, not decimals: enter `12` for 12%.
 Use ungrouped numeric input, for example `125000.50`, not `1,25,000.50`.
 Manual valuations require an explicit `YYYY-MM-DD` date.
 
-### Land price updates
+### Land and unlisted-stock price updates
 
-Select a land holding on **Land**. Press `e` to edit its unit price and
-valuation date, or `c` to calculate its unit price at a new date.
+Select a holding on **Land** or **Unlisted stocks**. Press `e` to edit its unit
+price and valuation date, or `c` to calculate its unit price at a new date.
 Calculation compounds the current unit price at the holding's annual rate:
 `price * (1 + rate / 100) ^ (elapsed days / 365)`. Monthly flows are not
 included. The calculation date must be later than the current valuation date.
