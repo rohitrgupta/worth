@@ -13,13 +13,48 @@ type Kind string
 const (
 	Stock      Kind = "stock"
 	MutualFund Kind = "mutual_fund"
+	Gold       Kind = "gold"
+	Silver     Kind = "silver"
+	Debt       Kind = "debt"
 	HomeLoan   Kind = "home_loan"
 	Land       Kind = "land"
 	Cash       Kind = "cash"
 	Other      Kind = "other"
 )
 
-var Kinds = []Kind{Stock, MutualFund, HomeLoan, Land, Cash, Other}
+var Kinds = []Kind{Stock, MutualFund, Gold, Silver, Debt, HomeLoan, Land, Cash, Other}
+
+func (k Kind) Investment() bool {
+	return k == Stock || k == MutualFund || k == Gold || k == Silver || k == Debt
+}
+
+func (k Kind) PriceKind() Kind {
+	if k == Gold || k == Silver || k == Debt {
+		return Stock
+	}
+	return k
+}
+
+type Purchase struct {
+	ID        int64
+	HoldingID int64
+	Date      string
+	Units     float64
+	Price     float64
+}
+
+func (p Purchase) Validate() error {
+	if p.HoldingID <= 0 {
+		return errors.New("holding is required")
+	}
+	if _, err := time.Parse(time.DateOnly, p.Date); err != nil {
+		return errors.New("purchase date must be YYYY-MM-DD")
+	}
+	if !finite(p.Units) || !finite(p.Price) || p.Units <= 0 || p.Price <= 0 || !finite(p.Units*p.Price) || p.Units*p.Price <= 0 {
+		return errors.New("purchase units and unit price must be positive finite numbers")
+	}
+	return nil
+}
 
 type Account struct {
 	ID          int64
@@ -30,17 +65,35 @@ type Account struct {
 }
 
 type Holding struct {
-	ID           int64
-	AccountID    int64
-	Name         string
-	Kind         Kind
-	Symbol       string
-	Units        float64
-	Price        float64
-	AsOf         string
-	AnnualReturn float64
-	MonthlyFlow  float64
-	Notes        string
+	ID             int64
+	AccountID      int64
+	Name           string
+	Kind           Kind
+	Symbol         string
+	Units          float64
+	Price          float64
+	AsOf           string
+	AnnualReturn   float64
+	MonthlyFlow    float64
+	Notes          string
+	PurchaseCount  int
+	Cost           float64
+	TotalPurchased float64
+	Realized       float64
+}
+
+func (h Holding) AverageCost() (float64, bool) {
+	if !h.Kind.Investment() || h.PurchaseCount == 0 || h.Cost <= 0 || h.Units <= 0 {
+		return 0, false
+	}
+	return h.Cost / h.Units, true
+}
+
+func (h Holding) GainPercent() (float64, bool) {
+	if _, ok := h.AverageCost(); !ok {
+		return 0, false
+	}
+	return (h.Value() - h.Cost) / h.Cost * 100, true
 }
 
 // Bare stock tickers default to NSE; BSE codes must be explicitly qualified.
@@ -50,7 +103,7 @@ func PriceSymbol(kind Kind, symbol string) string {
 		return symbol
 	}
 	switch kind {
-	case Stock:
+	case Stock, Gold, Silver, Debt:
 		return "NSE:" + symbol
 	case MutualFund:
 		return "AMFI:" + symbol
@@ -79,7 +132,7 @@ func (h Holding) Validate() error {
 			return errors.New("amounts must be finite numbers")
 		}
 	}
-	if h.Units <= 0 || h.Price < 0 || h.MonthlyFlow < 0 {
+	if h.Units < 0 || h.Units == 0 && (!h.Kind.Investment() || h.PurchaseCount == 0) || h.Price < 0 || h.MonthlyFlow < 0 {
 		return errors.New("units must be positive; price and monthly flow cannot be negative")
 	}
 	if !finite(h.Units * h.Price) {
@@ -91,9 +144,9 @@ func (h Holding) Validate() error {
 	if h.Kind == HomeLoan && h.AnnualReturn < 0 {
 		return errors.New("loan interest cannot be negative")
 	}
-	if h.Kind == Stock || h.Kind == MutualFund {
+	if h.Kind.Investment() {
 		if strings.TrimSpace(h.Symbol) == "" {
-			return errors.New("stocks and mutual funds require a price identifier")
+			return errors.New("stocks, mutual funds, metal and debt ETFs require a price identifier")
 		}
 	}
 	if _, err := time.Parse(time.DateOnly, h.AsOf); err != nil {

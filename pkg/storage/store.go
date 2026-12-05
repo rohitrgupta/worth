@@ -26,8 +26,12 @@ type Price struct {
 }
 
 type Snapshot struct {
-	Accounts []portfolio.Account
-	Holdings []portfolio.Holding
+	Accounts   []portfolio.Account
+	Holdings   []portfolio.Holding
+	Purchases  []portfolio.Purchase
+	Sales      []portfolio.Sale
+	Securities []Security
+	Watchlist  []WatchedSecurity
 }
 
 func Open(path string) (*Store, error) {
@@ -62,6 +66,15 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) init() error {
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > 0 && version < 3 {
+		if err := s.migrateHoldings(); err != nil {
+			return err
+		}
+	}
 	_, err := s.db.Exec(`
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
@@ -72,7 +85,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS holdings (
  id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
  name TEXT NOT NULL, kind TEXT NOT NULL, symbol TEXT NOT NULL DEFAULT '',
- units REAL NOT NULL CHECK(units > 0), price REAL NOT NULL CHECK(price >= 0),
+ units REAL NOT NULL CHECK(units >= 0), price REAL NOT NULL CHECK(price >= 0),
  as_of TEXT NOT NULL, annual_return REAL NOT NULL, monthly_flow REAL NOT NULL CHECK(monthly_flow >= 0),
  notes TEXT NOT NULL DEFAULT ''
 );
@@ -86,7 +99,18 @@ CREATE TABLE IF NOT EXISTS prices (
  price REAL NOT NULL CHECK(price > 0), source TEXT NOT NULL,
  PRIMARY KEY(kind, symbol, date)
 );
-PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS purchases (
+ id INTEGER PRIMARY KEY, holding_id INTEGER NOT NULL REFERENCES holdings(id) ON DELETE CASCADE,
+ date TEXT NOT NULL, units REAL NOT NULL CHECK(units > 0), price REAL NOT NULL CHECK(price > 0)
+);
+CREATE INDEX IF NOT EXISTS purchases_holding ON purchases(holding_id);
+CREATE TABLE IF NOT EXISTS sales (
+ id INTEGER PRIMARY KEY, holding_id INTEGER NOT NULL REFERENCES holdings(id) ON DELETE CASCADE,
+ date TEXT NOT NULL, units REAL NOT NULL CHECK(units > 0), price REAL NOT NULL CHECK(price > 0)
+);
+CREATE INDEX IF NOT EXISTS sales_holding ON sales(holding_id);
+CREATE TABLE IF NOT EXISTS watchlist (symbol TEXT PRIMARY KEY);
+PRAGMA user_version = 3;
 `)
 	return err
 }
@@ -110,19 +134,59 @@ func (s *Store) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return out, err
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT id,account_id,name,kind,symbol,units,price,as_of,annual_return,monthly_flow,notes FROM holdings ORDER BY kind,name,id`)
+	rows, err = s.db.QueryContext(ctx, `SELECT h.id,account_id,name,kind,symbol,h.units,h.price,as_of,annual_return,monthly_flow,notes,
+ (SELECT count(*) FROM purchases p WHERE p.holding_id=h.id),
+ COALESCE((SELECT sum(p.units*p.price) FROM purchases p WHERE p.holding_id=h.id),0)
+ FROM holdings h ORDER BY kind,name,id`)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var h portfolio.Holding
-		if err := rows.Scan(&h.ID, &h.AccountID, &h.Name, &h.Kind, &h.Symbol, &h.Units, &h.Price, &h.AsOf, &h.AnnualReturn, &h.MonthlyFlow, &h.Notes); err != nil {
+		if err := rows.Scan(&h.ID, &h.AccountID, &h.Name, &h.Kind, &h.Symbol, &h.Units, &h.Price, &h.AsOf, &h.AnnualReturn, &h.MonthlyFlow, &h.Notes, &h.PurchaseCount, &h.Cost); err != nil {
 			return out, err
 		}
 		out.Holdings = append(out.Holdings, h)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	rows.Close()
+	out.Purchases, err = s.Purchases(ctx, 0)
+	if err != nil {
+		return out, err
+	}
+	out.Sales, err = s.Sales(ctx, 0)
+	if err != nil {
+		return out, err
+	}
+	for i := range out.Holdings {
+		h := &out.Holdings[i]
+		var purchases []portfolio.Purchase
+		var sales []portfolio.Sale
+		for _, p := range out.Purchases {
+			if p.HoldingID == h.ID {
+				purchases = append(purchases, p)
+			}
+		}
+		for _, sale := range out.Sales {
+			if sale.HoldingID == h.ID {
+				sales = append(sales, sale)
+			}
+		}
+		if len(purchases) > 0 {
+			position, e := portfolio.FIFO(purchases, sales)
+			if e != nil {
+				return out, fmt.Errorf("holding %d: %w", h.ID, e)
+			}
+			h.Cost = position.Cost
+			h.TotalPurchased = position.TotalPurchased
+			h.Realized = position.Realized
+		}
+	}
+	out.Securities, out.Watchlist, err = s.analysisData(ctx)
+	return out, err
 }
 
 func (s *Store) SaveAccount(ctx context.Context, a portfolio.Account) error {
@@ -155,6 +219,14 @@ func changed(res sql.Result, err error) error {
 func (s *Store) SaveHolding(ctx context.Context, h portfolio.Holding) error {
 	h.Symbol = portfolio.PriceSymbol(h.Kind, h.Symbol)
 	h.Name = strings.TrimSpace(h.Name)
+	if h.ID == 0 {
+		h.PurchaseCount = 0
+	}
+	if h.ID != 0 && h.Units == 0 {
+		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM purchases WHERE holding_id=?", h.ID).Scan(&h.PurchaseCount); err != nil {
+			return err
+		}
+	}
 	if err := h.Validate(); err != nil {
 		return err
 	}
@@ -174,16 +246,35 @@ func (s *Store) SaveHolding(ctx context.Context, h portfolio.Holding) error {
 			return err
 		}
 	} else {
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM purchases WHERE holding_id=?", h.ID).Scan(&count); err != nil {
+			return err
+		}
+		if count > 0 {
+			var kind portfolio.Kind
+			var symbol string
+			var account int64
+			var units float64
+			if err := tx.QueryRowContext(ctx, "SELECT kind,symbol,account_id,units FROM holdings WHERE id=?", h.ID).Scan(&kind, &symbol, &account, &units); err != nil {
+				return err
+			}
+			if !h.Kind.Investment() || h.Kind.PriceKind() != kind.PriceKind() || h.Symbol != portfolio.PriceSymbol(kind, symbol) || h.AccountID != account {
+				return errors.New("holding has purchases: keep its account and identifier; only reclassify stocks/gold/silver/debt without changing the instrument")
+			}
+			if h.Units != units {
+				return errors.New("units are managed by purchase records; edit purchases instead")
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE holdings SET account_id=?,name=?,kind=?,symbol=?,units=?,price=?,as_of=?,annual_return=?,monthly_flow=?,notes=? WHERE id=?`,
 			h.AccountID, h.Name, h.Kind, h.Symbol, h.Units, h.Price, h.AsOf, h.AnnualReturn, h.MonthlyFlow, h.Notes, h.ID)
 		if err := changed(res, err); err != nil {
 			return err
 		}
 	}
-	if h.Kind == portfolio.Stock || h.Kind == portfolio.MutualFund {
+	if h.Kind.Investment() {
 		var p Price
 		err := tx.QueryRowContext(ctx, `SELECT price,date,source FROM prices WHERE kind=? AND symbol=? ORDER BY date DESC LIMIT 1`,
-			h.Kind, h.Symbol).Scan(&p.Value, &p.Date, &p.Source)
+			h.Kind.PriceKind(), h.Symbol).Scan(&p.Value, &p.Date, &p.Source)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -239,7 +330,7 @@ func (s *Store) ApplyPrices(ctx context.Context, prices []Price) (PriceResult, e
 		return result, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id,kind,symbol FROM holdings WHERE kind IN ('stock','mutual_fund') ORDER BY id`)
+	rows, err := tx.QueryContext(ctx, `SELECT id,kind,symbol FROM holdings WHERE kind IN ('stock','mutual_fund','gold','silver','debt') ORDER BY id`)
 	if err != nil {
 		return result, err
 	}
@@ -262,7 +353,7 @@ func (s *Store) ApplyPrices(ctx context.Context, prices []Price) (PriceResult, e
 		}
 		h.symbol = portfolio.PriceSymbol(h.kind, h.symbol)
 		targets = append(targets, h)
-		key := priceKey{h.kind, h.symbol}
+		key := priceKey{h.kind.PriceKind(), h.symbol}
 		byKey[key] = append(byKey[key], h.id)
 	}
 	err = rows.Err()

@@ -189,11 +189,12 @@ func parseCSV(text string) (Report, error) {
 		switch format {
 		case "canonical":
 			p.Kind = portfolio.Kind(strings.ToLower(get(row, "KIND")))
-			p.Symbol = normalize(get(row, "SYMBOL"))
+			p.Kind = p.Kind.PriceKind()
+			p.Symbol = portfolio.PriceSymbol(p.Kind, get(row, "SYMBOL"))
 			p.Source = "csv"
 			rawPrice, rawDate = get(row, "PRICE"), get(row, "DATE")
 			if p.Kind != portfolio.Stock && p.Kind != portfolio.MutualFund {
-				return Report{}, fmt.Errorf("record %d: kind must be stock or mutual_fund", line)
+				return Report{}, fmt.Errorf("record %d: kind must be stock, mutual_fund, gold, silver or debt", line)
 			}
 		case "udiff":
 			switch normalize(get(row, "SRC")) {

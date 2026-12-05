@@ -127,6 +127,9 @@ func TestLayoutBounds(t *testing.T) {
 			if lipgloss.Width(v) > size[0] || lipgloss.Height(v) > size[1] {
 				t.Errorf("page %d at %dx%d: got %dx%d", p, size[0], size[1], lipgloss.Width(v), lipgloss.Height(v))
 			}
+			if size[0] >= 86 && size[1] >= 22 && !strings.Contains(v, "> "+pages[p]) {
+				t.Errorf("selected page %q hidden in sidebar at %dx%d", pages[p], size[0], size[1])
+			}
 		}
 	}
 }
@@ -169,9 +172,84 @@ func TestContentScrolling(t *testing.T) {
 	}
 }
 
+func TestMetalPurchaseWorkflow(t *testing.T) {
+	for _, tc := range []struct {
+		page   int
+		kind   portfolio.Kind
+		symbol string
+	}{
+		{10, portfolio.Gold, "GOLDBEES"}, {11, portfolio.Silver, "SILVERBEES"}, {pageDebt, portfolio.Debt, "LIQUIDBEES"},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			m := newTestModel(t)
+			if err := m.store.SaveAccount(m.ctx, portfolio.Account{Name: "Broker"}); err != nil {
+				t.Fatal(err)
+			}
+			m.Update(m.reload("Ready")())
+			m.page = tc.page
+			press(m, "n")
+			if got := m.editor.fields[2].input.Value(); got != string(tc.kind) {
+				t.Fatalf("default kind %s", got)
+			}
+			m.editor.fields[0].input.SetValue(tc.symbol)
+			m.editor.fields[3].input.SetValue(tc.symbol)
+			m.editor.fields[5].input.SetValue("150")
+			complete(t, m, press(m, "ctrl+s"))
+			if len(m.holdings()) != 1 {
+				t.Fatal("metal panel missing holding")
+			}
+			if !strings.Contains(m.holdingsView(), "N/A") {
+				t.Fatal("missing unknown gain")
+			}
+			press(m, "p")
+			if m.purchaseHoldingID == 0 {
+				t.Fatal("purchases not opened")
+			}
+			press(m, "n")
+			m.editor.fields[1].input.SetValue("10")
+			m.editor.fields[2].input.SetValue("100")
+			complete(t, m, press(m, "ctrl+s"))
+			press(m, "n")
+			m.editor.fields[1].input.SetValue("30")
+			m.editor.fields[2].input.SetValue("120")
+			complete(t, m, press(m, "ctrl+s"))
+			if len(m.purchases()) != 2 {
+				t.Fatal("purchases not saved")
+			}
+			press(m, "e")
+			m.editor.fields[2].input.SetValue("80")
+			complete(t, m, press(m, "ctrl+s"))
+			press(m, "esc")
+			h := m.holdings()[0]
+			avg, _ := h.AverageCost()
+			if avg != 110 || h.Units != 40 {
+				t.Fatalf("wrong weighted cost: %+v avg %v", h, avg)
+			}
+			if !strings.Contains(m.holdingsView(), "+36.36%") || !strings.Contains(m.holdingsView(), "110.00") {
+				t.Fatal(m.holdingsView())
+			}
+			for _, size := range [][2]int{{120, 36}, {100, 24}, {86, 22}} {
+				m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+				if !strings.Contains(m.view.View(), "+36.36%") {
+					t.Fatalf("gain missing at width %d", size[0])
+				}
+				if lipgloss.Width(m.View()) > size[0] || lipgloss.Height(m.View()) > size[1] {
+					t.Fatal("layout overflow")
+				}
+			}
+			press(m, "p")
+			press(m, "d")
+			complete(t, m, press(m, "y"))
+			if len(m.purchases()) != 1 {
+				t.Fatal("purchase not deleted")
+			}
+		})
+	}
+}
+
 func TestNoAccountErrorAndQuit(t *testing.T) {
 	m := newTestModel(t)
-	m.page = 2
+	m.page = 3
 	press(m, "n")
 	if m.editor != nil || !m.failed {
 		t.Fatal("holding editor opened without an account")

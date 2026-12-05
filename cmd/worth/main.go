@@ -34,6 +34,7 @@ Usage:
   worth [-db path] summary                 Current totals
   worth [-db path] project [-years 10]      Return-based forecast
   worth [-db path] import file.csv[.zip]    Import NSE/BSE/AMFI prices
+  worth [-db path] import-trades -account ID [-kind stock] trades.txt
   worth [-db path] refresh -source amfi
   worth [-db path] refresh -source nse -date YYYY-MM-DD
 
@@ -71,6 +72,30 @@ Global -db must precede the command. No sample data is created.`)
 	}
 	fmt.Fprintln(out, "Database:", *dbPath)
 	switch rest[0] {
+	case "import-trades":
+		f := flag.NewFlagSet("import-trades", flag.ContinueOnError)
+		f.SetOutput(errOut)
+		account := f.Int64("account", 0, "destination account ID (required)")
+		kind := f.String("kind", "stock", "kind for missing holdings: stock, mutual_fund, gold, silver, debt")
+		if err := f.Parse(rest[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if *account <= 0 || f.NArg() != 1 {
+			return errors.New("usage: worth [-db path] import-trades -account ID [-kind stock] trades.txt")
+		}
+		data, err := market.ReadFile(f.Arg(0))
+		if err != nil {
+			return err
+		}
+		text, err := store.ImportTrades(ctx, *account, portfolio.Kind(*kind), data)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, text)
+		return nil
 	case "summary":
 		if len(rest) != 1 {
 			return errors.New("usage: worth [-db path] summary")

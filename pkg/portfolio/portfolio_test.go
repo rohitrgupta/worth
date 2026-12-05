@@ -108,5 +108,32 @@ func TestINR(t *testing.T) {
 		if got := INR(value); got != want {
 			t.Errorf("INR(%v)=%s, want %s", value, got, want)
 		}
+
+	}
+}
+
+func TestInvestmentGain(t *testing.T) {
+	for _, kind := range []Kind{Stock, MutualFund, Gold, Silver, Debt} {
+		h := validHolding(kind)
+		if _, known := h.GainPercent(); known {
+			t.Fatal("unknown purchase cost has a gain")
+		}
+		h.PurchaseCount = 2
+		h.Units = 10
+		h.Cost = 8000
+		pct, known := h.GainPercent()
+		if !known || pct != 25 {
+			t.Fatalf("kind %s gain %v", kind, pct)
+		}
+		h.Price = 600
+		pct, _ = h.GainPercent()
+		if pct != -25 {
+			t.Fatalf("loss %v", pct)
+		}
+		h.Price = 800
+		pct, _ = h.GainPercent()
+		if pct != 0 {
+			t.Fatalf("flat %v", pct)
+		}
 	}
 }

@@ -31,11 +31,18 @@ Use a terminal at least 86 columns by 22 rows, preferably 120 by 36.
 
 1. Select **Accounts**, press `n`, enter the bank, broker, lender or property
    account details, then `Ctrl+S` to save.
-2. Select **All holdings** or an asset category and press `n`. The editor shows
+2. Select an asset category and press `n`. The editor shows
    available account IDs. Enter a holding, its quantity, current unit price,
    valuation date, expected annual return, and optional monthly contribution.
 3. Select **Price updates** to import market prices or download published NAVs.
 4. Select **Projections**, then `+` / `-` to change the 1–50 year horizon.
+
+**All holdings** is a read-only account summary: each account's net holding
+value, its percentage of total net worth, and a **TOTAL** value row. Loans
+reduce the account value. Percentages use signed net worth, so asset accounts
+can exceed 100% when offset by debt; all percentages are `N/A` when total net
+worth is zero. Manage individual holdings and trades in the asset categories,
+and account details in **Accounts**.
 
 | Key | Action |
 | --- | --- |
@@ -47,6 +54,10 @@ Use a terminal at least 86 columns by 22 rows, preferably 120 by 36.
 | `e` | Edit selected account / holding |
 | `d` | Delete selected record, with `y` / `n` confirmation |
 | `h` | Show selected holding's latest 100 unit-price valuations |
+| `p` | Open purchases for selected stock, mutual fund, gold, silver or debt ETF |
+| `s` | Record a sale for the selected investment |
+| `v` | Toggle purchases / sales inside the trade ledger |
+| `i` | In Accounts: import trade TXT into the selected account; on Indian stocks, Mutual funds, Gold ETFs, Silver ETFs or Debt: import trade TXT of that kind; in Price updates: import prices |
 | `r` | Reload local data (does not fetch online prices) |
 | `Esc` | Cancel editor / confirmation, or leave history |
 | `q` / `Ctrl+C` | Quit (`Ctrl+C` also works inside editors) |
@@ -62,6 +73,9 @@ Use scrolling to reach record details below longer lists.
 | --- | --- | --- | --- |
 | `stock` | Shares and price per share | Expected annual return | New investment |
 | `mutual_fund` | Units and NAV | Expected annual return | SIP contribution |
+| `gold` | Gold ETF units and market price per unit | Expected annual return | New investment |
+| `silver` | Silver ETF units and market price per unit | Expected annual return | New investment |
+| `debt` | Debt / liquid / bond ETF units and market price per unit | Expected annual return | New investment |
 | `home_loan` | **1** and positive outstanding balance | Loan interest | EMI |
 | `land` | **1** and total estimated value, or area and price per unit | Expected appreciation | Additional investment |
 | `cash` | **1** and current bank / cash balance | Expected interest, or zero | Savings contribution |
@@ -71,6 +85,192 @@ All amounts are INR. Loans are stored as positive balances and subtracted from
 net worth. Annual rates are percentages, not decimals: enter `12` for 12%.
 Use ungrouped numeric input, for example `125000.50`, not `1,25,000.50`.
 Manual valuations require an explicit `YYYY-MM-DD` date.
+
+### Gold and silver ETFs
+
+Use the **Gold ETFs** and **Silver ETFs** panels, or choose `gold` / `silver`
+in a holding editor. These categories track ETFs, not physical metal. Enter
+an exchange identifier such as `GOLDBEES` / `NSE:GOLDBEES`,
+`SILVERBEES` / `NSE:SILVERBEES`, or an explicit BSE security code.
+NSE EQ and BSE bhavcopy prices update these holdings just like stocks;
+there is no need to import a separate metal-price report. Cached stock prices
+also apply when saving metal ETF holdings. Existing stock ETF holdings can be
+reclassified as gold or silver by editing their kind without losing purchases.
+
+### Debt ETFs
+
+The **Debt** panel (kind `debt`) works the same way for exchange-traded debt
+instruments such as `LIQUIDBEES`, Bharat Bond ETFs or other bond ETFs. They use
+NSE/BSE bhavcopy prices, support purchases, FIFO sales and trade TXT imports,
+and appear as a separate **Debt** line in the All holdings account totals.
+Existing stock ETF holdings can be reclassified as `debt` without losing purchases.
+Debt mutual funds priced by AMFI NAV should stay under `mutual_fund`.
+
+### Purchase records and gain/loss
+
+Select an investment and press `p` to open its **Purchases** screen:
+`n` adds a purchase; `e` edits the selected purchase; `d` deletes it after
+confirmation. Each purchase stores its date, units, and price **per unit**.
+Save with `Ctrl+S`; `Esc` returns to holdings.
+
+**After the first purchase, purchased units minus sold units replace the manually entered
+holding quantity. Enter all purchases for the holding, including earlier buys.**
+Further buys increase its units automatically; editing or deleting a purchase
+recalculates units and FIFO cost atomically. Manual quantity edits are blocked when
+purchases exist. The last purchase cannot be deleted: edit it, or delete the
+holding. Deleting a holding also deletes its purchases and sales.
+
+* Invested cost = cost of the **remaining unsold FIFO lots**.
+* Average purchase price = remaining invested cost / remaining units.
+  Before any sales, this is the weighted average of all purchases.
+* Unrealized gain/loss = current holding value - invested cost.
+* Gain/loss % = unrealized gain/loss / invested cost * 100.
+
+The main holdings table shows **Units**, **Avg Buy**, **Latest**, **Invested**,
+**Value** and **Gain %** (signed, so negative means loss), in that order. Latest
+is the current recorded **per-unit** market price. Invested is the remaining
+cost basis, not the market value or all-time purchase spend. Wider terminals
+show the valuation date on the same row; narrower terminals show it on a
+second row.
+Total historical purchase spend and realized FIFO gains appear in the details.
+Existing holdings retain their balances and show `N/A` until purchases are
+recorded: the app never invents purchase prices from current market values.
+Loans, land, cash and other assets show `N/A` for gain.
+
+Market-price imports never change trade records or invested cost.
+Changing the account or instrument of a holding with purchases is blocked to
+avoid applying purchase costs to the wrong investment.
+
+### Selling investments (FIFO)
+
+Select a stock, mutual fund, gold, silver or debt ETF and press **`s`**. Enter
+the sale date, quantity and **per-unit sale price**, then `Ctrl+S` to save.
+Record all historical purchases first: manually entered holding quantities
+have no purchase cost and cannot supply FIFO sale lots.
+
+In the ledger, `v` switches between purchases and sales; `n`, `e`, and `d`
+add, edit or delete the selected type of record. Deletions require confirmation.
+Every change recalculates the complete dated ledger in one transaction.
+Overselling, selling before sufficient purchases, or editing/deleting a buy
+so that an existing sale becomes invalid is rejected without changing data.
+
+Sales consume the oldest available purchase lots first, ordered by purchase
+date and record ID. On the same date, all buys precede all sales, and sale IDs
+break ties. Remaining units and invested cost decrease accordingly. Realized
+gain/loss is sale proceeds minus the cost of the FIFO lots consumed.
+For example, buy 10 units at 100 and 20 at 200, then sell 15 at 250:
+15 units remain, invested cost is 3,000, average remaining buy is 200, and
+realized gain is 1,750.
+
+Selling all units leaves a closed zero-unit holding, retaining trades and
+realized gains. Unrealized gain % and average buy become `N/A`; invested cost
+is zero. A new buy reopens the position. Projections use remaining balances;
+configured future contributions still apply until you set them to zero.
+
+**Sale proceeds do not automatically credit a cash account.** Update your
+cash holding separately to keep total net worth accurate. This ledger does
+not include brokerage/fees, taxes, splits or other corporate actions and does
+not annualize returns (no XIRR).
+
+Existing databases are upgraded automatically to support zero-unit closed
+positions while preserving holdings, valuations, purchases and price history.
+Back up the database before upgrading.
+
+### Import broker purchase lots from TXT
+
+In **Accounts**, select the destination account and press **`i`**. Enter the
+TXT path and the kind for newly created holdings (`stock`, `mutual_fund`, `gold`,
+`silver` or `debt`), then `Ctrl+S`. Pressing **`i`** on an investment panel
+(for example **Debt**) presets that kind and uses the selected holding's account
+(or the first account when the panel is empty). Or use:
+
+```sh
+./worth -db ./portfolio.db import-trades -account 1 trades.txt
+# For a file of new gold ETF holdings:
+./worth -db ./portfolio.db import-trades -account 1 -kind gold trades.txt
+# For debt ETFs such as LIQUIDBEES:
+./worth -db ./portfolio.db import-trades -account 1 -kind debt trades.txt
+```
+
+The supported format matches the supplied sample (tabs or whitespace):
+
+```text
+ZYDUSLIFE
+Date    Qty.    Price       Age (days)    P&L
+2026-09-04    5     1,131.70    48    -72.00
+2026-09-03    10    1,138.90    48    -216.00
+```
+
+Multiple ticker/header/row blocks can appear in one file. Bare stock/ETF
+tickers default to NSE; for mutual funds use AMFI scheme codes with
+`-kind mutual_fund`. Date is `YYYY-MM-DD`; fractional quantities and comma-grouped
+prices are supported. **These rows are purchases only**: the sample does not
+contain sale directions. Age and P&L are ignored; app valuations determine gains.
+Enter sales using the sale editor.
+
+Import bhavcopy/NAV prices first when creating new holdings. Missing holdings
+are created in the selected account using their latest cached market price/date,
+with zero expected return and monthly flow (edit those assumptions afterwards).
+If no market price exists, the import fails explicitly rather than using the
+purchase price as today's value. Existing matching holdings keep their kind,
+valuation, notes and forecast settings. Multiple matching holdings in one account
+are ambiguous and cause an error.
+
+Existing purchases are matched by instrument, account, date, quantity and unit
+price; repeats are skipped. Identical lots repeated within a file preserve their
+count, so reimporting the same file is idempotent. Without broker trade IDs,
+separate genuine identical trades in different files cannot be distinguished
+from duplicates: add these manually if needed. Imports **append missing lots**,
+not replace or correct existing rows; edit corrections in the purchase ledger.
+
+The entire file is imported atomically. Invalid rows or FIFO-invalid results
+roll back new holdings and purchases. All imported purchase quantities count
+toward the holding's total units (less recorded sales); an open-lots snapshot
+must not be mixed with an already complete historical ledger.
+
+## Stock Analysis watchlist
+
+The **Stock Analysis** panel watches stocks and ETFs independently of your
+holdings. It uses only the price history already imported into the same SQLite
+database; it does not download historical data or place trades.
+
+1. Import bhavcopies for the dates you want to analyze.
+2. Select **Stock Analysis**, press `n`, and type a ticker, ETF symbol, or BSE
+   security code to filter the imported security list.
+3. Use `Up` / `Down` and `Enter` to add a security. Already-watched entries are
+   excluded. The watchlist is saved across restarts.
+4. In the watchlist, use `Tab` to focus content, `Up` / `Down` to select, and
+   `Enter` to view the chart, indicators and dated closes. `Esc` returns.
+5. `d` removes a watch, keeping all price history and holdings untouched.
+   `r` reloads after importing additional reports from the CLI.
+
+The picker lists stock/ETF identifiers from imported prices, even when you do
+not own them. ETF prices share the stock-price catalog. NSE securities use
+tickers; BSE entries use their security codes. Search is by identifier, not
+company name (names are not stored in the current price catalog).
+
+Details include:
+
+* Latest recorded close and its actual trading date.
+* Percentage change from the previous **imported observation**.
+* 5-, 20-, and 50-observation simple moving averages (SMA).
+* 20-observation momentum: `(latest / close 20 observations earlier - 1) * 100`.
+* An ASCII chart of up to the latest 70 observations (fewer in narrow terminals)
+  and a scrollable close history, using at most the latest 250 observations.
+* **Uptrend** when `close > SMA5 > SMA20 > SMA50` and momentum is positive;
+  **Downtrend** for the reverse ordering with negative momentum; otherwise
+  **Mixed / sideways** once sufficient history exists.
+
+SMA5/20/50 require at least 5/20/50 distinct dated closes; momentum requires
+21. Trend labels require 50. Missing indicators show `N/A`; with fewer than
+50 observations the trend is **Insufficient history**, not a trade signal.
+Importing the same date again corrects its price without adding an observation.
+
+**These are descriptive indicators, not buy/sell recommendations.** Import
+consecutive trading dates for session-based interpretation. Missing dates are
+not filled, so daily change and moving averages may span gaps. Prices are
+unadjusted for splits, dividends and corporate actions; these can create
+misleading trends. An old last-imported close is not a live quote.
 
 ## EOD prices
 
@@ -169,6 +369,8 @@ kind,symbol,price,date
 stock,NSE:RELIANCE,1400.50,2026-10-19
 stock,BSE:500325,1400.75,2026-10-19
 mutual_fund,AMFI:120503,99.50,2026-10-19
+gold,NSE:GOLDBEES,118.13,2026-10-21
+silver,NSE:SILVERBEES,195.06,2026-10-21
 ```
 
 CSV imports are validated before being committed in one transaction. Invalid
@@ -191,9 +393,9 @@ returns are changed by a price import.
   from a tracked cash account, and freed EMI is not reinvested after payoff.
 * Each scenario starts from the currently recorded balances, even if their
   valuation dates differ. Year 0 is the current snapshot.
-* No inflation, tax, fees, corporate actions, transaction ledger, currency
-  conversion, or historical net-worth reconstruction is modeled. History
-  records **unit prices**, not historical quantities or loan payments.
+* No inflation, tax, fees, corporate actions, sales ledger, currency
+  conversion, or historical net-worth reconstruction is modeled. Valuation
+  history records **unit prices**, not historical quantities or loan payments.
 * Calculations use floating-point values to support fractional NAVs and units.
   This is a planning tool, not a double-entry accounting system.
 
